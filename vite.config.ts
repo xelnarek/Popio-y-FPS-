@@ -6,6 +6,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // GitHub Pages serves this project from /Popio-y-FPS-/ rather than the
+    // domain root. Keep the root path for local development and previews.
+    base: process.env.GITHUB_ACTIONS === 'true' ? '/Popio-y-FPS-/' : '/',
     plugins: [
       react(),
       tailwindcss(),
