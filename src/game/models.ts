@@ -5,12 +5,17 @@ import {
   createEyeBeaconShader,
   createFloorSigilShader,
   createGiantEyeShader,
+  createGothicAtmosphereUniforms,
+  createSanityMistShader,
   createShockwaveShader,
   createVoidSkyShader,
+  createVolumetricShaftShader,
   createVortexShader,
+  enhanceMaterialWithGothicAtmosphere,
+  GothicAtmosphereUniforms,
 } from './shaders';
 import { ProceduralTextures } from './textures';
-import { EnemyKind, ShrineKind, WeaponId } from './types';
+import { ArenaJumpPad, ArenaPlatform, EnemyKind, ShrineKind, WeaponId } from './types';
 
 export interface ArenaCollider {
   x: number;
@@ -21,6 +26,9 @@ export interface ArenaCollider {
 export interface ArenaBuild {
   root: THREE.Group;
   colliders: ArenaCollider[];
+  platforms: ArenaPlatform[];
+  jumpPads: ArenaJumpPad[];
+  jumpPadRings: THREE.Mesh[];
   skyMat: THREE.ShaderMaterial;
   eclipseMat: THREE.ShaderMaterial;
   floorSigilMat: THREE.ShaderMaterial;
@@ -43,60 +51,88 @@ export interface ArenaBuild {
   floorRingMat: THREE.MeshStandardMaterial;
   orbitShards: THREE.Group;
   eclipseRing: THREE.Mesh;
+  atmosphereUniforms: GothicAtmosphereUniforms;
+  volumetricShafts: THREE.Group;
+  sanityMistMesh: THREE.Mesh;
   dispose: () => void;
 }
 
 export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: boolean): ArenaBuild {
   const root = new THREE.Group();
   const colliders: ArenaCollider[] = [];
+  const platforms: ArenaPlatform[] = [];
+  const jumpPads: ArenaJumpPad[] = [];
+  const jumpPadRings: THREE.Mesh[] = [];
   const banners: THREE.Mesh[] = [];
   const hangingCensers: THREE.Group[] = [];
   const brazierFlames: THREE.Mesh[] = [];
   const brazierLights: THREE.PointLight[] = [];
   const tendrils: THREE.Group[] = [];
 
-  // Shared calibrated PBR materials (varying roughness & metalness)
-  const basaltMat = new THREE.MeshStandardMaterial({
-    color: 0xd0c6d4,
-    map: textures.basaltMap,
-    bumpMap: textures.basaltBump,
-    bumpScale: 0.22,
-    roughnessMap: textures.basaltRoughness,
-    roughness: 0.94,
-    metalness: 0.04,
-    emissive: 0xffffff,
-    emissiveMap: textures.basaltEmissive,
-    emissiveIntensity: 0.32,
-  });
+  const atmosphereUniforms = createGothicAtmosphereUniforms();
 
-  const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x8e96a6,
-    map: textures.stoneMap,
-    bumpMap: textures.stoneBump,
-    bumpScale: 0.18,
-    roughness: 0.86,
-    metalness: 0.08,
-  });
+  // Shared calibrated PBR materials (varying roughness & metalness) with volumetric shadow + sanity fog
+  const basaltMat = enhanceMaterialWithGothicAtmosphere(
+    new THREE.MeshStandardMaterial({
+      color: 0xd0c6d4,
+      map: textures.basaltMap,
+      bumpMap: textures.basaltBump,
+      bumpScale: 0.22,
+      roughnessMap: textures.basaltRoughness,
+      roughness: 0.94,
+      metalness: 0.04,
+      emissive: 0xffffff,
+      emissiveMap: textures.basaltEmissive,
+      emissiveIntensity: 0.32,
+    }),
+    atmosphereUniforms,
+    { heightFogScale: 1.0, shadowWeight: 1.0 },
+  );
 
-  const darkIronMat = new THREE.MeshStandardMaterial({
-    color: 0x302933,
-    roughnessMap: textures.ironRoughness,
-    roughness: 0.44,
-    metalness: 0.82,
-  });
+  const stoneMat = enhanceMaterialWithGothicAtmosphere(
+    new THREE.MeshStandardMaterial({
+      color: 0x8e96a6,
+      map: textures.stoneMap,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.18,
+      roughness: 0.86,
+      metalness: 0.08,
+    }),
+    atmosphereUniforms,
+    { heightFogScale: 0.92, shadowWeight: 0.88 },
+  );
 
-  const bronzeMat = new THREE.MeshStandardMaterial({
-    color: 0x8e6b47,
-    roughnessMap: textures.ironRoughness,
-    roughness: 0.36,
-    metalness: 0.84,
-  });
+  const darkIronMat = enhanceMaterialWithGothicAtmosphere(
+    new THREE.MeshStandardMaterial({
+      color: 0x302933,
+      roughnessMap: textures.ironRoughness,
+      roughness: 0.44,
+      metalness: 0.82,
+    }),
+    atmosphereUniforms,
+    { heightFogScale: 0.85, shadowWeight: 0.72 },
+  );
 
-  const boneMat = new THREE.MeshStandardMaterial({
-    color: 0xcabca1,
-    roughness: 0.72,
-    metalness: 0.05,
-  });
+  const bronzeMat = enhanceMaterialWithGothicAtmosphere(
+    new THREE.MeshStandardMaterial({
+      color: 0x8e6b47,
+      roughnessMap: textures.ironRoughness,
+      roughness: 0.36,
+      metalness: 0.84,
+    }),
+    atmosphereUniforms,
+    { heightFogScale: 0.8, shadowWeight: 0.65 },
+  );
+
+  const boneMat = enhanceMaterialWithGothicAtmosphere(
+    new THREE.MeshStandardMaterial({
+      color: 0xcabca1,
+      roughness: 0.72,
+      metalness: 0.05,
+    }),
+    atmosphereUniforms,
+    { heightFogScale: 0.85, shadowWeight: 0.7 },
+  );
 
   const bannerMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -108,28 +144,28 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   });
 
   // 1. Abyssal Sky Dome
-  const skyGeo = new THREE.SphereGeometry(220, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(260, 32, 20);
   const skyMat = createVoidSkyShader();
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   root.add(skyDome);
 
-  // 2. Floating Cathedral Platform (cracked basalt deck + stepped trim + tapered volcanic rock underside)
-  const deckGeo = new THREE.CylinderGeometry(ARENA_RADIUS + 0.6, ARENA_RADIUS - 0.8, 1.4, 24);
+  // 2. Floating Cathedral Platform (expanded 36m radius basalt deck + stepped trim + rock underside)
+  const deckGeo = new THREE.CylinderGeometry(ARENA_RADIUS + 0.8, ARENA_RADIUS - 0.8, 1.5, 28);
   const deck = new THREE.Mesh(deckGeo, basaltMat);
-  deck.position.y = -0.7;
+  deck.position.y = -0.75;
   deck.receiveShadow = !isSoftwareGl;
   root.add(deck);
 
   // Beveled carved outer stone rim
-  const rimGeo = new THREE.TorusGeometry(ARENA_RADIUS + 0.2, 0.55, 10, 48);
+  const rimGeo = new THREE.TorusGeometry(ARENA_RADIUS + 0.3, 0.62, 10, 56);
   const rim = new THREE.Mesh(rimGeo, stoneMat);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.1;
+  rim.position.y = 0.12;
   rim.receiveShadow = !isSoftwareGl;
   root.add(rim);
 
   // Tapered rock crag underside so the floating cathedral feels physically anchored above the void
-  const rockUndersideGeo = new THREE.ConeGeometry(ARENA_RADIUS * 0.92, 18, 14, 2);
+  const rockUndersideGeo = new THREE.ConeGeometry(ARENA_RADIUS * 0.94, 24, 16, 2);
   const rockUndersideMat = new THREE.MeshStandardMaterial({
     color: 0x1b1521,
     roughness: 0.96,
@@ -138,10 +174,171 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   });
   const underRock = new THREE.Mesh(rockUndersideGeo, rockUndersideMat);
   underRock.rotation.x = Math.PI;
-  underRock.position.y = -10.3;
+  underRock.position.y = -13.4;
   root.add(underRock);
 
-  // Center raised altar ring (offset Y >= 0.02 to prevent Z-fighting)
+  // 2B. Raised Central Sanctuary Dais (y = 0.85m, radius = 6.2m) with 4 wide walkable ramps
+  const daisH = 0.85;
+  const daisR = 6.2;
+  const daisMesh = new THREE.Mesh(new THREE.CylinderGeometry(daisR, daisR + 0.45, daisH, 16), stoneMat);
+  daisMesh.position.y = daisH * 0.5;
+  daisMesh.receiveShadow = !isSoftwareGl;
+  root.add(daisMesh);
+  const daisTrim = new THREE.Mesh(new THREE.TorusGeometry(daisR - 0.15, 0.14, 8, 32), bronzeMat);
+  daisTrim.rotation.x = Math.PI / 2;
+  daisTrim.position.y = daisH + 0.02;
+  root.add(daisTrim);
+  platforms.push({ id: 'center_dais', shape: 'circle', x: 0, z: 0, radius: daisR, topY: daisH });
+
+  const addVisualRamp = (
+    id: string,
+    cx: number,
+    cz: number,
+    w: number,
+    d: number,
+    axis: 'x' | 'z',
+    fromY: number,
+    toY: number,
+  ) => {
+    const span = axis === 'x' ? w : d;
+    const dy = toY - fromY;
+    const slopeLen = Math.hypot(span, dy);
+    const angle = Math.atan2(dy, span);
+    const rampSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(axis === 'x' ? slopeLen : w, 0.28, axis === 'z' ? slopeLen : d),
+      stoneMat,
+    );
+    rampSlab.position.set(cx, (fromY + toY) * 0.5 - 0.1, cz);
+    if (axis === 'x') rampSlab.rotation.z = angle;
+    else rampSlab.rotation.x = -angle;
+    rampSlab.receiveShadow = !isSoftwareGl;
+    root.add(rampSlab);
+    platforms.push({
+      id,
+      shape: 'box',
+      x: cx,
+      z: cz,
+      halfW: w * 0.5,
+      halfD: d * 0.5,
+      topY: Math.max(fromY, toY),
+      rampAxis: axis,
+      rampFromY: fromY,
+      rampToY: toY,
+    });
+  };
+
+  // 4 Sanctuary Dais Ramps (North, South, East, West)
+  addVisualRamp('dais_ramp_s', 0, daisR + 1.6, 3.8, 3.4, 'z', daisH, 0);
+  addVisualRamp('dais_ramp_n', 0, -(daisR + 1.6), 3.8, 3.4, 'z', 0, daisH);
+  addVisualRamp('dais_ramp_e', daisR + 1.6, 0, 3.4, 3.8, 'x', daisH, 0);
+  addVisualRamp('dais_ramp_w', -(daisR + 1.6), 0, 3.4, 3.8, 'x', 0, daisH);
+
+  // 2C. Two Elevated Side Choir Galleries / Stone Balconies (x = +-22.5, y = 2.4m) with North & South Ramps
+  const galY = 2.4;
+  for (const side of [-1, 1]) {
+    const gx = side * 22.5;
+    const galW = 6.2;
+    const galD = 18.0;
+    const galSlab = new THREE.Mesh(new THREE.BoxGeometry(galW, 0.55, galD), stoneMat);
+    galSlab.position.set(gx, galY - 0.275, 0);
+    galSlab.receiveShadow = !isSoftwareGl;
+    galSlab.castShadow = !isSoftwareGl;
+    root.add(galSlab);
+
+    const galTrim = new THREE.Mesh(new THREE.BoxGeometry(galW + 0.16, 0.16, galD + 0.16), bronzeMat);
+    galTrim.position.set(gx, galY - 0.08, 0);
+    root.add(galTrim);
+
+    // Supporting stone columns underneath gallery deck (never blocking ramp entrances)
+    for (const cz of [-7.5, 0, 7.5]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, galY - 0.4, 8), stoneMat);
+      col.position.set(gx + side * 2.2, (galY - 0.4) * 0.5, cz);
+      root.add(col);
+      const innerCol = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.45, galY - 0.4, 8), darkIronMat);
+      innerCol.position.set(gx - side * 2.2, (galY - 0.4) * 0.5, cz);
+      root.add(innerCol);
+    }
+
+    // Outer gallery stone parapet railing posts
+    for (const pz of [-6, 0, 6]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.05, 0.45), bronzeMat);
+      post.position.set(gx + side * (galW * 0.5 - 0.35), galY + 0.52, pz);
+      root.add(post);
+    }
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, galD - 1.2), darkIronMat);
+    rail.position.set(gx + side * (galW * 0.5 - 0.35), galY + 0.92, 0);
+    root.add(rail);
+
+    platforms.push({
+      id: side < 0 ? 'gallery_west' : 'gallery_east',
+      shape: 'box',
+      x: gx,
+      z: 0,
+      halfW: galW * 0.5,
+      halfD: galD * 0.5,
+      topY: galY,
+    });
+
+    // North and South stone ramps up onto the elevated choir gallery
+    addVisualRamp(`gal_ramp_${side}_s`, gx, galD * 0.5 + 3.6, 4.4, 7.2, 'z', galY, 0);
+    addVisualRamp(`gal_ramp_${side}_n`, gx, -(galD * 0.5 + 3.6), 4.4, 7.2, 'z', 0, galY);
+  }
+
+  // 2D. North High Presbytery Terrace beneath the Giant Eye (z = -24.5, y = 1.8m)
+  const presY = 1.8;
+  const presSlab = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.55, 5.6), stoneMat);
+  presSlab.position.set(0, presY - 0.275, -24.5);
+  presSlab.receiveShadow = !isSoftwareGl;
+  root.add(presSlab);
+  platforms.push({
+    id: 'presbytery_north',
+    shape: 'box',
+    x: 0,
+    z: -24.5,
+    halfW: 6.5,
+    halfD: 2.8,
+    topY: presY,
+  });
+  addVisualRamp('pres_ramp_w', -9.5, -24.5, 6.0, 4.4, 'x', 0, presY);
+  addVisualRamp('pres_ramp_e', 9.5, -24.5, 6.0, 4.4, 'x', presY, 0);
+
+  // 2E. Four Void Geyser Jump Pads launching player onto upper galleries or air dodges
+  const padCoords: Array<[number, number]> = [
+    [-14.5, 0],
+    [14.5, 0],
+    [0, -14.8],
+    [0, 14.8],
+  ];
+  for (let i = 0; i < padCoords.length; i++) {
+    const [jpx, jpz] = padCoords[i];
+    const padBase = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.0, 0.22, 16), darkIronMat);
+    padBase.position.set(jpx, 0.11, jpz);
+    root.add(padBase);
+    const padRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.38, 0.1, 6, 20),
+      new THREE.MeshBasicMaterial({ color: 0x9c5ce6 }),
+    );
+    padRing.rotation.x = Math.PI / 2;
+    padRing.position.set(jpx, 0.25, jpz);
+    root.add(padRing);
+    jumpPadRings.push(padRing);
+    const padCore = new THREE.Mesh(
+      new THREE.CircleGeometry(1.22, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x5da8a3,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    padCore.rotation.x = -Math.PI / 2;
+    padCore.position.set(jpx, 0.24, jpz);
+    root.add(padCore);
+    jumpPads.push({ x: jpx, z: jpz, radius: 1.95, boostY: 14.8 });
+  }
+
+  // Center raised altar ring (sits flush atop central dais at daisH + 0.03)
   const centerCircleGeo = new THREE.RingGeometry(3.4, 4.35, 32);
   const floorRingMat = new THREE.MeshStandardMaterial({
     color: 0x35293b,
@@ -155,27 +352,27 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   });
   const centerRing = new THREE.Mesh(centerCircleGeo, floorRingMat);
   centerRing.rotation.x = -Math.PI / 2;
-  centerRing.position.y = 0.03;
+  centerRing.position.y = daisH + 0.03;
   root.add(centerRing);
 
-  // Carved radial bronze sigil inlay lines
-  const innerDiscGeo = new THREE.RingGeometry(11.4, 12.1, 32);
+  // Carved radial bronze sigil inlay lines on main floor
+  const innerDiscGeo = new THREE.RingGeometry(16.8, 17.6, 40);
   const innerRing = new THREE.Mesh(innerDiscGeo, bronzeMat);
   innerRing.rotation.x = -Math.PI / 2;
   innerRing.position.y = 0.025;
   root.add(innerRing);
 
-  // Pulsing occult compass sigil decal right across the center cathedral floor
+  // Pulsing occult compass sigil decal right across the center cathedral dais
   const floorSigilMat = createFloorSigilShader(textures.floorSigilMap);
-  const floorSigilMesh = new THREE.Mesh(new THREE.PlaneGeometry(18.5, 18.5), floorSigilMat);
+  const floorSigilMesh = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 11.6), floorSigilMat);
   floorSigilMesh.rotation.x = -Math.PI / 2;
-  floorSigilMesh.position.y = 0.036;
+  floorSigilMesh.position.y = daisH + 0.04;
   root.add(floorSigilMesh);
 
-  // 3. Eight Gothic Pillars, Pointed Arches, Flying Buttresses, Chains & Crimson Banners
-  const pillarCount = 8;
+  // 3. Ten Outer Gothic Pillars, Pointed Arches, Flying Buttresses, Chains & Crimson Banners
+  const pillarCount = 10;
   const pillarDist = ARENA_RADIUS - 2.6;
-  const innerPillarDist = 11.8;
+  const innerPillarDist = 17.5;
 
   const plinthGeo = new THREE.BoxGeometry(2.8, 1.3, 2.8);
   const shaftGeo = new THREE.CylinderGeometry(0.95, 1.12, 16, 12);
@@ -186,10 +383,10 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   const flameGeo = new THREE.ConeGeometry(0.34, 0.95, 7);
 
   for (let i = 0; i < pillarCount; i++) {
-    const angle = (i / pillarCount) * Math.PI * 2 + Math.PI / 8;
+    const angle = (i / pillarCount) * Math.PI * 2;
     const px = Math.cos(angle) * pillarDist;
     const pz = Math.sin(angle) * pillarDist;
-    const isBroken = i === 3; // deliberate asymmetry: ruined arch fragment
+    const isBroken = i === 4; // deliberate asymmetry: ruined arch fragment
 
     const pillar = new THREE.Group();
     pillar.position.set(px, 0, pz);
@@ -228,7 +425,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     }
 
     // Hanging crimson banner facing arena center
-    if (i % 2 === 0 || i === 5 || i === 6) {
+    if (i % 2 === 0) {
       const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 8), bronzeMat);
       rod.rotation.z = Math.PI / 2;
       rod.position.set(0, 12.2, 1.35);
@@ -260,8 +457,8 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     pillar.add(brazier);
 
     // Keep active unshadowed PointLights budgeted (4 warm flickering braziers around the arena)
-    if (i % 2 === 0) {
-      const bl = new THREE.PointLight(i === 0 ? 0xff8a3c : 0xe05d2c, 16, 24, 1.6);
+    if (i % 3 === 0) {
+      const bl = new THREE.PointLight(i === 0 ? 0xff8a3c : 0xe05d2c, 16, 28, 1.5);
       bl.position.set(px * 0.85, 3.2, pz * 0.85);
       bl.userData.baseIntensity = 16;
       bl.userData.phase = i * 2.1;
@@ -276,9 +473,9 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     parapet.rotation.y = Math.PI / pillarCount;
     pillar.add(parapet);
 
-    // Tall pointed gothic arch span grounded precisely on adjacent pillar caps
+    // Tall pointed gothic arch span grounded precisely on adjacent pillar caps (keep South bay open for camera)
     if (!isBroken && i !== 2) {
-      const nextAngle = ((i + 1) / pillarCount) * Math.PI * 2 + Math.PI / 8;
+      const nextAngle = ((i + 1) / pillarCount) * Math.PI * 2;
       const nx = Math.cos(nextAngle) * pillarDist;
       const nz = Math.sin(nextAngle) * pillarDist;
       const midX = (px + nx) / 2;
@@ -303,9 +500,9 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
       root.add(keyStone);
     }
 
-    // Hanging wrought-iron catenary chains symmetrically flanking east & west bays (never crossing Eye or south camera)
-    if (i === 3 || i === 7) {
-      const nextA = ((i + 1) / pillarCount) * Math.PI * 2 + Math.PI / 8;
+    // Hanging wrought-iron catenary chains symmetrically flanking east & west bays
+    if (i === 0 || i === 5) {
+      const nextA = ((i + 1) / pillarCount) * Math.PI * 2;
       const nx = Math.cos(nextA) * pillarDist;
       const nz = Math.sin(nextA) * pillarDist;
       const midX = (px + nx) * 0.5;
@@ -355,10 +552,37 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     colliders.push({ x: ox, z: oz, radius: 1.3 });
   }
 
+  // 4B. Tactical Low Ruined Gothic Walls & Ossuary Crate Clusters (4 diagonal alcoves for cover)
+  const wallCoords: Array<[number, number, number]> = [
+    [-12.5, -12.5, Math.PI * 0.25],
+    [12.5, -12.5, -Math.PI * 0.25],
+    [-12.5, 12.5, -Math.PI * 0.25],
+    [12.5, 12.5, Math.PI * 0.25],
+  ];
+  for (const [wx, wz, rot] of wallCoords) {
+    const ruin = new THREE.Group();
+    ruin.position.set(wx, 0, wz);
+    ruin.rotation.y = rot;
+    const lowWall = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.45, 0.72), stoneMat);
+    lowWall.position.y = 0.725;
+    lowWall.castShadow = !isSoftwareGl;
+    lowWall.receiveShadow = !isSoftwareGl;
+    ruin.add(lowWall);
+    const brokenTooth = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.9, 0.68), stoneMat);
+    brokenTooth.position.set(-0.9, 1.88, 0);
+    ruin.add(brokenTooth);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 0.95), bronzeMat);
+    crate.position.set(1.2, 0.48, 0.75);
+    crate.rotation.y = 0.3;
+    ruin.add(crate);
+    root.add(ruin);
+    colliders.push({ x: wx, z: wz, radius: 1.7 });
+  }
+
   // 5. Tapered Eldritch Abyssal Tendrils rising around the cathedral perimeter
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.35;
-    const dist = 33 + (i % 2) * 8;
+    const dist = ARENA_RADIUS + 11 + (i % 2) * 8;
     const tendril = new THREE.Group();
     tendril.position.set(Math.cos(a) * dist, -12, Math.sin(a) * dist);
     tendril.userData.phase = i * 1.3;
@@ -384,13 +608,13 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
 
   // 6. Signature Visual #1: Black Sun / Gravitational Lensing Eclipse (soaring clearly above the Eye)
   const eclipseMat = createBlackSunShader();
-  const eclipseMesh = new THREE.Mesh(new THREE.PlaneGeometry(66, 66), eclipseMat);
-  eclipseMesh.position.set(0, 39, -76);
+  const eclipseMesh = new THREE.Mesh(new THREE.PlaneGeometry(76, 76), eclipseMat);
+  eclipseMesh.position.set(0, 44, -92);
   root.add(eclipseMesh);
 
   // Rotating fiery corona dust ring around the Black Sun Eclipse
   const eclipseRing = new THREE.Mesh(
-    new THREE.TorusGeometry(19.5, 0.28, 6, 48),
+    new THREE.TorusGeometry(22.5, 0.32, 6, 48),
     new THREE.MeshBasicMaterial({
       color: 0xe07a38,
       transparent: true,
@@ -399,7 +623,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
       depthWrite: false,
     }),
   );
-  eclipseRing.position.set(0, 39, -74.5);
+  eclipseRing.position.set(0, 44, -90.5);
   eclipseRing.rotation.x = 0.26;
   root.add(eclipseRing);
 
@@ -407,7 +631,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   const orbitShards = new THREE.Group();
   for (let i = 0; i < 12; i++) {
     const sa = (i / 12) * Math.PI * 2;
-    const dist = ARENA_RADIUS + 4.5 + (i % 3) * 3.8;
+    const dist = ARENA_RADIUS + 5.5 + (i % 3) * 4.2;
     const shard = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.95 + (i % 4) * 0.45, 0),
       i % 2 === 0 ? stoneMat : rockUndersideMat,
@@ -430,7 +654,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + 0.18;
-    const dist = 54 + (i % 3) * 14;
+    const dist = 68 + (i % 3) * 16;
     const spGroup = new THREE.Group();
     spGroup.position.set(Math.cos(a) * dist, -14 + (i % 3) * 7, Math.sin(a) * dist);
     const towerH = 22 + (i % 4) * 9;
@@ -452,48 +676,43 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   }
   root.add(distantSpires);
 
-  // Soft feathered volumetric god-ray shafts fanning downward from the Black Sun Eclipse
-  const rayCanvas = document.createElement('canvas');
-  rayCanvas.width = 128;
-  rayCanvas.height = 256;
-  const rctx = rayCanvas.getContext('2d');
-  if (rctx) {
-    const hGrad = rctx.createLinearGradient(0, 0, 128, 0);
-    hGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    hGrad.addColorStop(0.32, 'rgba(255,255,255,0.45)');
-    hGrad.addColorStop(0.5, 'rgba(255,255,255,1)');
-    hGrad.addColorStop(0.68, 'rgba(255,255,255,0.45)');
-    hGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    rctx.fillStyle = hGrad;
-    rctx.fillRect(0, 0, 128, 256);
-    rctx.globalCompositeOperation = 'destination-in';
-    const vGrad = rctx.createLinearGradient(0, 0, 0, 256);
-    vGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    vGrad.addColorStop(0.18, 'rgba(255,255,255,0.85)');
-    vGrad.addColorStop(0.62, 'rgba(255,255,255,0.35)');
-    vGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    rctx.fillStyle = vGrad;
-    rctx.fillRect(0, 0, 128, 256);
-  }
-  const rayTex = new THREE.CanvasTexture(rayCanvas);
+  // Dynamic GLSL volumetric god-ray shafts fanning downward from the Black Sun Eclipse & Cathedral Arches
+  const volumetricShafts = new THREE.Group();
   for (let i = -2; i <= 2; i++) {
+    const tint = i === 0 ? 0xffa85c : Math.abs(i) === 1 ? 0xd96e3c : 0x8f4de0;
+    const opacity = i === 0 ? 0.24 : Math.abs(i) === 1 ? 0.16 : 0.12;
     const ray = new THREE.Mesh(
-      new THREE.PlaneGeometry(i === 0 ? 18 : 13, 66),
-      new THREE.MeshBasicMaterial({
-        map: rayTex,
-        color: i === 0 ? 0xffa85c : Math.abs(i) === 1 ? 0xd96e3c : 0x8f4de0,
-        transparent: true,
-        opacity: i === 0 ? 0.14 : Math.abs(i) === 1 ? 0.095 : 0.065,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
+      new THREE.PlaneGeometry(i === 0 ? 19 : 14, 68),
+      createVolumetricShaftShader(atmosphereUniforms, tint, opacity),
     );
     ray.position.set(i * 9.5, 22, -62);
     ray.rotation.z = i * 0.24;
     ray.rotation.x = 0.2;
-    root.add(ray);
+    volumetricShafts.add(ray);
   }
+  // Crossed diagonal volumetric shadow/light rays descending from upper gothic arches onto arena floor
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI * 0.22;
+    const archRay = new THREE.Mesh(
+      new THREE.PlaneGeometry(11, 42),
+      createVolumetricShaftShader(atmosphereUniforms, i % 2 === 0 ? 0xe07a38 : 0x9c5ce6, 0.11),
+    );
+    archRay.position.set(Math.cos(a) * 18, 12.5, Math.sin(a) * 18);
+    archRay.lookAt(0, 0.5, 0);
+    archRay.rotateX(0.32);
+    volumetricShafts.add(archRay);
+  }
+  root.add(volumetricShafts);
+
+  // Swirling sanity-reactive gothic ground mist hugging pillars & outer gallery edges
+  const sanityMistMat = createSanityMistShader(atmosphereUniforms);
+  const sanityMistMesh = new THREE.Mesh(
+    new THREE.RingGeometry(4.5, ARENA_RADIUS + 2.5, 48, 4),
+    sanityMistMat,
+  );
+  sanityMistMesh.rotation.x = -Math.PI / 2;
+  sanityMistMesh.position.y = 0.26;
+  root.add(sanityMistMesh);
 
   // Hanging swaying bronze incense censers suspended overhead around the sanctuary
   for (let i = 0; i < 4; i++) {
@@ -519,23 +738,23 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
 
   // 7. Signature Visual #2: Giant Living Eye framed beneath the Eclipse inside the north archway
   const eyeMat = createGiantEyeShader();
-  const eyeGeo = new THREE.SphereGeometry(4.2, 28, 22);
+  const eyeGeo = new THREE.SphereGeometry(4.8, 28, 22);
   eyeGeo.rotateY(-Math.PI / 2);
   const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeMesh.position.set(0, 12.8, -23.5);
+  eyeMesh.position.set(0, 14.8, -34.5);
   root.add(eyeMesh);
 
   // Ornate wrought-iron eyelid / halo frame around the Giant Eye
-  const eyeHalo = new THREE.Mesh(new THREE.TorusGeometry(5.15, 0.34, 10, 32), bronzeMat);
+  const eyeHalo = new THREE.Mesh(new THREE.TorusGeometry(5.85, 0.36, 10, 32), bronzeMat);
   eyeHalo.position.copy(eyeMesh.position);
   root.add(eyeHalo);
   const eyeSpikeCount = 12;
   for (let i = 0; i < eyeSpikeCount; i++) {
     const sa = (i / eyeSpikeCount) * Math.PI * 2;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.24, i % 2 === 0 ? 2.4 : 1.35, 5), darkIronMat);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.26, i % 2 === 0 ? 2.6 : 1.5, 5), darkIronMat);
     spike.position.set(
-      eyeMesh.position.x + Math.cos(sa) * 5.95,
-      eyeMesh.position.y + Math.sin(sa) * 5.95,
+      eyeMesh.position.x + Math.cos(sa) * 6.7,
+      eyeMesh.position.y + Math.sin(sa) * 6.7,
       eyeMesh.position.z,
     );
     spike.rotation.z = sa - Math.PI / 2;
@@ -544,7 +763,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
 
   // 8. Overhead Bronze Bell (`DZWON`) hovering above center altar
   const bellGroup = new THREE.Group();
-  bellGroup.position.set(0, 18.5, 0);
+  bellGroup.position.set(0, 19.5, 0);
   const bellLathePts = [
     new THREE.Vector2(0.0, 2.2),
     new THREE.Vector2(0.75, 2.0),
@@ -570,11 +789,11 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   shockwaveMesh.visible = false;
   root.add(shockwaveMesh);
 
-  // 10. Active `WEJDŹ W OKO` Vertical Beacon Rift at arena center
+  // 10. Active `WEJDŹ W OKO` Vertical Beacon Rift at arena center dais
   const eyeBeaconGroup = new THREE.Group();
   const eyeBeaconMat = createEyeBeaconShader();
   const beaconCyl = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 22, 24, 1, true), eyeBeaconMat);
-  beaconCyl.position.y = 11;
+  beaconCyl.position.y = 11.85;
   eyeBeaconGroup.add(beaconCyl);
   const beaconFloor = new THREE.Mesh(
     new THREE.RingGeometry(0.2, 4.1, 28),
@@ -587,7 +806,7 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     }),
   );
   beaconFloor.rotation.x = -Math.PI / 2;
-  beaconFloor.position.y = 0.06;
+  beaconFloor.position.y = daisH + 0.06;
   eyeBeaconGroup.add(beaconFloor);
   eyeBeaconGroup.visible = false;
   root.add(eyeBeaconGroup);
@@ -630,6 +849,9 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
   return {
     root,
     colliders,
+    platforms,
+    jumpPads,
+    jumpPadRings,
     skyMat,
     eclipseMat,
     floorSigilMat,
@@ -652,6 +874,9 @@ export function buildCathedralArena(textures: ProceduralTextures, isSoftwareGl: 
     floorRingMat,
     orbitShards,
     eclipseRing,
+    atmosphereUniforms,
+    volumetricShafts,
+    sanityMistMesh,
     dispose: () => {
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
@@ -1761,20 +1986,33 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     torso.position.y = 1.42;
     group.add(torso);
 
+    // Bone rib-cage harness & glowing cultist chest sigil
+    for (let rb = 0; rb < 2; rb++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.036, 5, 10, Math.PI * 1.1), boneMat);
+      rib.position.set(0, 1.32 + rb * 0.22, 0.08);
+      rib.rotation.x = Math.PI / 2;
+      rib.rotation.z = -0.15;
+      group.add(rib);
+    }
+
     // Bone plague mask visage
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), boneMat);
     head.position.y = 2.06;
     group.add(head);
 
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 5), boneMat);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 5), boneMat);
     beak.rotation.x = Math.PI / 2;
-    beak.position.set(0, 2.02, 0.28);
+    beak.position.set(0, 2.02, 0.29);
     group.add(beak);
 
-    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.72, 7), bodyMat);
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.76, 7), bodyMat);
     hood.position.set(0, 2.34, -0.06);
     hood.rotation.x = -0.26;
     group.add(hood);
+
+    const crownSigil = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), eyeMat);
+    crownSigil.position.set(0, 2.35, 0.19);
+    group.add(crownSigil);
 
     for (const s of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
@@ -1782,17 +2020,20 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
       group.add(eye);
     }
 
-    // Articulated right weapon arm with curved sacrificial blade
+    // Articulated right weapon arm with curved sacrificial blade & glowing ember edge
     const rightArm = new THREE.Group();
     rightArm.position.set(0.46, 1.62, 0.08);
     const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.62, 6), bodyMat);
     sleeve.position.set(0, -0.16, 0.22);
     sleeve.rotation.x = Math.PI / 3;
     rightArm.add(sleeve);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.095, 1.05, 4), ironMat);
-    blade.position.set(0, -0.08, 0.72);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.095, 1.15, 4), ironMat);
+    blade.position.set(0, -0.08, 0.76);
     blade.rotation.x = Math.PI / 2.2;
     rightArm.add(blade);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.75), eyeMat);
+    edge.position.set(0, -0.04, 0.82);
+    rightArm.add(edge);
     group.add(rightArm);
 
     const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.56, 6), bodyMat);
@@ -1825,6 +2066,20 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     hood.position.set(0, 2.95, -0.08);
     hood.rotation.x = -0.18;
     group.add(hood);
+
+    // Shoulder wing plates & rear arcane shard arc
+    for (const s of [-1, 1]) {
+      const wingPlate = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.88, 4), bronzeMat);
+      wingPlate.position.set(s * 0.56, 2.35, -0.14);
+      wingPlate.rotation.z = -s * 0.72;
+      wingPlate.rotation.x = -0.25;
+      group.add(wingPlate);
+    }
+    for (const s of [-1, 0, 1]) {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), eyeMat);
+      shard.position.set(s * 0.36, 3.08 - Math.abs(s) * 0.16, -0.32);
+      group.add(shard);
+    }
 
     const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), eyeMat);
     eye.position.set(0, 2.66, 0.26);
@@ -1871,6 +2126,14 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     apron.position.set(0, 1.25, 0.48);
     group.add(apron);
 
+    // Crossed heavy iron chain harness across torso
+    for (const s of [-1, 1]) {
+      const harness = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.48, 0.08), bronzeMat);
+      harness.position.set(0, 1.68, 0.5);
+      harness.rotation.z = s * 0.62;
+      group.add(harness);
+    }
+
     // Massive spiked bone pauldrons
     for (const s of [-1, 1]) {
       const pauldron = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), boneMat);
@@ -1907,6 +2170,13 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     cleaver.position.set(0, -0.45, 0.72);
     cleaver.rotation.x = 0.65;
     rightArm.add(cleaver);
+    // Serrated jagged teeth along cleaver spine
+    for (let t = 0; t < 3; t++) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 4), boneMat);
+      tooth.position.set(0, -0.82 + t * 0.38, 1.02 - t * 0.18);
+      tooth.rotation.x = 1.45;
+      rightArm.add(tooth);
+    }
     group.add(rightArm);
 
     // Bright glowing weakspot crystal on upper chest AND back for clear FPS readability
@@ -2080,6 +2350,14 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     crest.rotation.x = -0.35;
     group.add(crest);
 
+    // Armored shoulder plates for Sentinel
+    for (const s of [-1, 1]) {
+      const sh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.62), bronzeMat);
+      sh.position.set(s * 0.76, 2.15, 0);
+      sh.rotation.z = -s * 0.22;
+      group.add(sh);
+    }
+
     // Iconic front bone-and-iron tower shield reducing frontal damage
     const shieldMesh = new THREE.Group();
     shieldMesh.position.set(-0.32, 1.48, 0.86);
@@ -2091,6 +2369,14 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), bronzeMat);
     boss.position.z = 0.12;
     shieldMesh.add(boss);
+    for (const sx of [-0.42, 0.42]) {
+      for (const sy of [-0.62, 0.62]) {
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 4), ironMat);
+        sp.rotation.x = Math.PI / 2;
+        sp.position.set(sx, sy, 0.18);
+        shieldMesh.add(sp);
+      }
+    }
     group.add(shieldMesh);
 
     const rightArm = new THREE.Group();
@@ -2321,16 +2607,27 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     const torso = new THREE.Mesh(new THREE.BoxGeometry(2.15, 2.35, 1.35), bodyMat);
     torso.position.y = 2.4;
     group.add(torso);
+    // Glowing magma fissures & iron shoulder chain cuffs
+    for (let f = 0; f < 3; f++) {
+      const fissure = new THREE.Mesh(new THREE.BoxGeometry(1.45 - f * 0.2, 0.09, 1.42), eyeMat);
+      fissure.position.set(0, 1.78 + f * 0.55, 0);
+      fissure.rotation.z = (f % 2 === 0 ? 1 : -1) * 0.14;
+      group.add(fissure);
+    }
     for (const s of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.35, 0.78), bodyMat);
       leg.position.set(s * 0.65, 0.68, 0);
       group.add(leg);
       const pauldron = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.65, 0),
+        new THREE.DodecahedronGeometry(0.68, 0),
         new THREE.MeshStandardMaterial({ color: 0xd8cab0, roughness: 0.6 }),
       );
       pauldron.position.set(s * 1.42, 3.35, 0);
       group.add(pauldron);
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 5), ironMat);
+      horn.position.set(s * 1.65, 3.85, 0);
+      horn.rotation.z = -s * 0.35;
+      group.add(horn);
     }
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.85, 6), bodyMat);
     head.position.y = 3.95;
@@ -2352,7 +2649,7 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     rightArm.add(cleaver);
     group.add(rightArm);
     const weakspot = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.46, 0),
+      new THREE.OctahedronGeometry(0.48, 0),
       new THREE.MeshBasicMaterial({ color: 0xffa638 }),
     );
     weakspot.position.set(0, 2.45, 0.78);
@@ -2384,6 +2681,11 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
     const breastplate = new THREE.Mesh(new THREE.BoxGeometry(1.78, 1.25, 0.24), bronzeMat);
     breastplate.position.set(0, 2.6, 0.62);
     group.add(breastplate);
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(1.92 - r * 0.14, 0.14, 0.32), boneMat);
+      rib.position.set(0, 2.18 + r * 0.38, 0.68);
+      group.add(rib);
+    }
 
     // Twin shoulder skull trophies with iron spikes
     for (const s of [-1, 1]) {
@@ -2463,6 +2765,17 @@ export function buildEnemyMesh(kind: EnemyKind, textures: ProceduralTextures): E
   const shoulders = new THREE.Mesh(new THREE.BoxGeometry(3.15, 1.45, 1.65), ironMat);
   shoulders.position.y = 3.65;
   group.add(shoulders);
+
+  // Sculpted ossuary ribcage & armored liturgical belt over Prior torso
+  for (let r = 0; r < 4; r++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.45 - r * 0.18, 0.18, 0.42), boneMat);
+    rib.position.set(0, 2.15 + r * 0.42, 0.92);
+    group.add(rib);
+  }
+  const beltSigil = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.14, 6, 12), bronzeMat);
+  beltSigil.rotation.x = Math.PI / 2;
+  beltSigil.position.y = 1.65;
+  group.add(beltSigil);
 
   const skull = new THREE.Mesh(new THREE.SphereGeometry(0.64, 12, 10), boneMat);
   skull.position.y = 4.6;
@@ -2859,4 +3172,151 @@ export function buildEmbeddedBoltMesh(evolved: boolean): THREE.Group {
   g.add(fletch);
   return g;
 }
+
+export function buildRelicChestMesh(): { group: THREE.Group; lid: THREE.Group; crystal: THREE.Mesh } {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2319, roughness: 0.74, metalness: 0.15 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xa67c4e, roughness: 0.34, metalness: 0.82 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.82, 1.05), woodMat);
+  body.position.y = 0.41;
+  group.add(body);
+
+  for (const s of [-0.52, 0.52]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.86, 1.12), trimMat);
+    band.position.set(s, 0.43, 0);
+    group.add(band);
+  }
+
+  const lid = new THREE.Group();
+  lid.position.set(0, 0.82, -0.5);
+  const lidArch = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 1.56, 8, 1, false, 0, Math.PI), woodMat);
+  lidArch.rotation.z = Math.PI / 2;
+  lidArch.position.set(0, 0, 0.5);
+  lid.add(lidArch);
+  group.add(lid);
+
+  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), glowMat);
+  crystal.position.set(0, 1.25, 0.38);
+  group.add(crystal);
+
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(1.35, 1.65, 22),
+    new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.06;
+  group.add(halo);
+
+  return { group, lid, crystal };
+}
+
+export function buildConsecrationZoneMesh(): { group: THREE.Group; ring: THREE.Mesh } {
+  const group = new THREE.Group();
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(4.6, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x5da8a3,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.05;
+  group.add(disc);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(4.2, 4.7, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.07;
+  group.add(ring);
+
+  const pillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.4, 4.4, 7.5, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
+      transparent: true,
+      opacity: 0.09,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  pillar.position.y = 3.75;
+  group.add(pillar);
+
+  return { group, ring };
+}
+
+export function buildVoidRiftMesh(): { group: THREE.Group; core: THREE.Mesh } {
+  const group = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.9, 2.35, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xb77cff,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.07;
+  group.add(ring);
+
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.92, 0),
+    new THREE.MeshBasicMaterial({ color: 0xc285ff }),
+  );
+  core.scale.set(0.65, 2.2, 0.65);
+  core.position.y = 2.05;
+  group.add(core);
+
+  return { group, core };
+}
+
+export function buildSupplyUrnMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x3b313e, roughness: 0.72, metalness: 0.25 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xc6964b, roughness: 0.34, metalness: 0.8 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.28, 0.96, 8), stoneMat);
+  body.position.y = 0.48;
+  g.add(body);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.06, 6, 12), trimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.96;
+  g.add(rim);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.32, 8), trimMat);
+  cap.position.y = 1.12;
+  g.add(cap);
+  const ember = new THREE.Mesh(
+    new THREE.TorusGeometry(0.43, 0.035, 5, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff8b30 }),
+  );
+  ember.rotation.x = Math.PI / 2;
+  ember.position.y = 0.56;
+  g.add(ember);
+  return g;
+}
+
 

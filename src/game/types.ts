@@ -229,10 +229,74 @@ export interface StageConfig {
   bossName?: string;
 }
 
+export interface ArenaPlatform {
+  id: string;
+  shape: 'box' | 'circle';
+  x: number;
+  z: number;
+  halfW?: number;
+  halfD?: number;
+  radius?: number;
+  topY: number;
+  rampAxis?: 'x' | 'z';
+  rampFromY?: number;
+  rampToY?: number;
+}
+
+export interface ArenaJumpPad {
+  x: number;
+  z: number;
+  radius: number;
+  boostY: number;
+}
+
+export type StageAnomalyId =
+  | 'none'
+  | 'krwawy_ksiezyc'
+  | 'burza_pustki'
+  | 'laska_popiolu'
+  | 'zelazny_legion'
+  | 'taniec_cieni';
+
+export interface StageAnomalyDef {
+  id: StageAnomalyId;
+  name: string;
+  desc: string;
+  enemySpeedMult: number;
+  enemyHpMult: number;
+  playerDmgMult: number;
+  playerSpeedMult: number;
+  critBonus: number;
+  bellGainMult: number;
+  prefixChanceBonus: number;
+  accent: string;
+}
+
+export type EnemyPrefixId =
+  | 'none'
+  | 'szybkonogi'
+  | 'pancerny'
+  | 'wybuchowy'
+  | 'krwiozerczy'
+  | 'widmowy';
+
+export interface EnemyPrefixDef {
+  id: EnemyPrefixId;
+  label: string;
+  speedMult: number;
+  hpMult: number;
+  dmgMult: number;
+  cooldownMult: number;
+  colorHex: number;
+  accent: string;
+}
+
+export type MapEventKind = 'consecration' | 'chest' | 'rift' | 'storm';
+
 export interface RadarEntity {
   x: number;
   z: number;
-  kind: 'enemy' | 'boss' | 'seal' | 'eye' | 'pickup' | 'pillar' | 'hazard';
+  kind: 'enemy' | 'boss' | 'seal' | 'eye' | 'pickup' | 'pillar' | 'hazard' | 'chest' | 'consecration' | 'rift' | 'jumppad';
 }
 
 export interface WorldEnemyBar {
@@ -246,6 +310,7 @@ export interface WorldEnemyBar {
   telegraphing: boolean;
   shielded: boolean;
   buffed: boolean;
+  prefixAccent?: string;
 }
 
 export interface FloatingDamageNumber {
@@ -354,6 +419,8 @@ export interface HudSnapshot {
   comboLabel: string;
   altChargeRatio: number;
   weaponHeat: number;
+  stageAnomaly: StageAnomalyDef;
+  inConsecration: boolean;
   meta: MetaProgress;
 }
 
@@ -364,6 +431,7 @@ export interface GameSettings {
   reduceFlash: boolean;
   masterVolume: number; // 0..100
   mouseSensitivity: number; // 0.4..2.0
+  touchControls?: 'auto' | 'on' | 'off';
 }
 
 export interface RunSummary {

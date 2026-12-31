@@ -43,7 +43,7 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({ cutscene, onSk
       />
 
       {/* Top cinema letterbox bar */}
-      <div className="anim-letterbox-top relative z-10 h-[11vh] min-h-[54px] max-h-[104px] bg-[#060409] border-b border-[#e6dac3]/20 flex items-center justify-center px-6">
+      <div className="anim-letterbox-top relative z-10 h-[10dvh] min-h-[42px] [@media(max-height:480px)]:min-h-[32px] [@media(max-height:480px)]:h-[8dvh] max-h-[104px] bg-[#060409] border-b border-[#e6dac3]/20 flex items-center justify-center px-6">
         <div
           className="font-display text-[10px] sm:text-[11px] tracking-[0.38em] uppercase opacity-80"
           style={{ color: cutscene.accent }}
@@ -55,11 +55,11 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({ cutscene, onSk
       {/* Centered crest & dramatic chapter title */}
       <div
         key={cutscene.kind}
-        className="anim-crest-reveal relative z-10 flex flex-col items-center justify-end text-center px-6 pb-8 mt-auto pointer-events-none"
+        className="anim-crest-reveal relative z-10 flex flex-col items-center justify-end text-center px-6 pb-5 sm:pb-8 [@media(max-height:480px)]:pb-3 mt-auto pointer-events-none"
       >
         <svg
           viewBox="0 0 120 120"
-          className={`${isBoss ? 'w-20 h-20' : 'w-16 h-16'} mb-2 drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]`}
+          className={`${isBoss ? 'w-16 h-16 sm:w-20 sm:h-20' : 'w-14 h-14 sm:w-16 sm:h-16'} [@media(max-height:480px)]:w-11 [@media(max-height:480px)]:h-11 mb-1.5 sm:mb-2 drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)]`}
           aria-hidden="true"
         >
           <g transform="translate(60 60)" className="anim-rune-spin" style={{ transformOrigin: 'center' }}>
@@ -80,13 +80,13 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({ cutscene, onSk
         </svg>
 
         <h2
-          className="font-display text-3xl sm:text-5xl font-bold tracking-[0.2em] text-[#f3ead8] text-stroke-dark leading-tight"
+          className="font-display text-2xl sm:text-5xl [@media(max-height:480px)]:text-2xl font-bold tracking-[0.2em] text-[#f3ead8] text-stroke-dark leading-tight"
           style={{ textShadow: `0 4px 28px ${cutscene.accent}55, 0 2px 6px rgba(0,0,0,0.95)` }}
         >
           {cutscene.title}
         </h2>
 
-        <div className="w-56 sm:w-80 h-[2px] bg-[#e6dac3]/18 my-3 overflow-hidden">
+        <div className="w-48 sm:w-80 h-[2px] bg-[#e6dac3]/18 my-2 sm:my-3 overflow-hidden">
           <div
             className="h-full origin-left"
             style={{
@@ -96,18 +96,18 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({ cutscene, onSk
           />
         </div>
 
-        <p className="text-sm sm:text-base italic tracking-[0.04em] text-[#e6dac3]/90 text-stroke-dark max-w-[540px]">
+        <p className="text-xs sm:text-base italic tracking-[0.04em] text-[#e6dac3]/90 text-stroke-dark max-w-[540px]">
           {cutscene.subtitle}
         </p>
       </div>
 
       {/* Bottom cinema letterbox bar with skip cue */}
-      <div className="anim-letterbox-bottom relative z-10 h-[11vh] min-h-[54px] max-h-[104px] bg-[#060409] border-t border-[#e6dac3]/20 flex items-center justify-between px-6 sm:px-10">
+      <div className="anim-letterbox-bottom relative z-10 h-[10dvh] min-h-[42px] [@media(max-height:480px)]:min-h-[32px] [@media(max-height:480px)]:h-[8dvh] max-h-[104px] bg-[#060409] border-t border-[#e6dac3]/20 flex items-center justify-between px-6 sm:px-10">
         <span className="font-display text-[10px] tracking-[0.26em] text-[#7c6f5b] uppercase hidden sm:inline">
           Katedra Zaćmienia
         </span>
         <span className="font-display text-[10.5px] tracking-[0.22em] text-[#b5a68c] uppercase ml-auto">
-          Spacja / Klik — Pomiń
+          Spacja / Dotknij — Pomiń
         </span>
       </div>
     </div>

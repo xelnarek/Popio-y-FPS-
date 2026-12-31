@@ -231,3 +231,80 @@ test('enemy impact material classifies blood and 3D armor shard types accurately
   assert.equal(getEnemyImpactMaterial('przeor').armorVariant, 'iron');
 });
 
+test('sampleArenaGroundHeight resolves flat circles, boxes, and linear ramps', async () => {
+  const { sampleArenaGroundHeight } = await import('./rules');
+  const platforms = [
+    { id: 'dais', shape: 'circle' as const, x: 0, z: 0, radius: 6, topY: 0.85 },
+    { id: 'east', shape: 'box' as const, x: 22, z: 0, halfW: 4, halfD: 10, topY: 2.4 },
+    {
+      id: 'ramp_x',
+      shape: 'box' as const,
+      x: 10,
+      z: 0,
+      halfW: 2,
+      halfD: 2,
+      topY: 1.0,
+      rampAxis: 'x' as const,
+      rampFromY: 0,
+      rampToY: 1.0,
+    },
+    {
+      id: 'ramp_z',
+      shape: 'box' as const,
+      x: 0,
+      z: -10,
+      halfW: 2,
+      halfD: 2,
+      topY: 1.8,
+      rampAxis: 'z' as const,
+      rampFromY: 1.8,
+      rampToY: 0,
+    },
+  ];
+  assert.equal(sampleArenaGroundHeight(15, 15, platforms), 0);
+  assert.equal(sampleArenaGroundHeight(0, 0, platforms), 0.85);
+  assert.equal(sampleArenaGroundHeight(22, 0, platforms), 2.4);
+  assert.ok(Math.abs(sampleArenaGroundHeight(10, 0, platforms) - 0.5) < 0.001);
+  assert.ok(Math.abs(sampleArenaGroundHeight(0, -10, platforms) - 0.9) < 0.001);
+});
+
+test('stage anomalies, elite enemy prefixes, and wave spawner RNG stay bounded', async () => {
+  const {
+    ARENA_RADIUS,
+    ENEMY_PREFIXES,
+    pickWaveEnemyKind,
+    rollEnemyPrefix,
+    rollStageAnomaly,
+    STAGE_ANOMALIES,
+  } = await import('./rules');
+
+  assert.equal(ARENA_RADIUS, 36);
+  assert.equal(rollStageAnomaly(1, () => 0.1).id, 'none');
+  const rolledAnomaly = rollStageAnomaly(2, () => 0.3);
+  assert.ok(STAGE_ANOMALIES.some((a) => a.id === rolledAnomaly.id && a.id !== 'none'));
+
+  assert.equal(rollEnemyPrefix(4, 'przeor', 1, () => 0).id, 'none');
+  assert.equal(rollEnemyPrefix(4, 'miniboss', 1, () => 0).id, 'none');
+
+  let calls = 0;
+  const seq = [0.01, 0.45];
+  const prefix = rollEnemyPrefix(2, 'kultysta', 0, () => seq[calls++] ?? 0);
+  assert.ok(prefix.id !== 'none');
+  assert.ok(ENEMY_PREFIXES[prefix.id]);
+
+  assert.equal(pickWaveEnemyKind(1, () => 0.01), 'kultysta');
+  assert.equal(pickWaveEnemyKind(4, () => 0.95), 'herold');
+});
+
+test('computeAtmosphericFogParams intensifies fog density, violet-crimson shift, and shadow contrast with madness', async () => {
+  const { computeAtmosphericFogParams } = await import('./rules');
+  const calm = computeAtmosphericFogParams(1.0, 0.0);
+  const darkMad = computeAtmosphericFogParams(0.25, 0.9);
+
+  assert.ok(darkMad.density > calm.density * 1.8);
+  assert.ok(darkMad.mistOpacity > calm.mistOpacity * 2.0);
+  assert.ok(darkMad.volumetricShadowContrast > calm.volumetricShadowContrast);
+  // Madness boosts abyssal violet/crimson (r & b) while suppressing green
+  assert.ok(darkMad.fogRgb[2] > calm.fogRgb[2]);
+  assert.ok(darkMad.fogRgb[1] < calm.fogRgb[1]);
+});

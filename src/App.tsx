@@ -33,20 +33,27 @@ export default function App() {
     reduceFlash: false,
     masterVolume: 70,
     mouseSensitivity: 1.0,
+    touchControls: 'auto',
   });
   const [isPortraitMobile, setIsPortraitMobile] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [dismissRotatePrompt, setDismissRotatePrompt] = useState(false);
 
   useEffect(() => {
-    const checkOrientation = () => {
+    const checkViewportAndInput = () => {
       setIsPortraitMobile(window.innerHeight > window.innerWidth && window.innerWidth < 760);
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+      setIsTouchDevice(coarse || hasTouch);
     };
-    checkOrientation();
-    window.addEventListener('resize', checkOrientation);
-    window.addEventListener('orientationchange', checkOrientation);
+    checkViewportAndInput();
+    window.addEventListener('resize', checkViewportAndInput);
+    window.addEventListener('orientationchange', checkViewportAndInput);
+    window.visualViewport?.addEventListener('resize', checkViewportAndInput);
     return () => {
-      window.removeEventListener('resize', checkOrientation);
-      window.removeEventListener('orientationchange', checkOrientation);
+      window.removeEventListener('resize', checkViewportAndInput);
+      window.removeEventListener('orientationchange', checkViewportAndInput);
+      window.visualViewport?.removeEventListener('resize', checkViewportAndInput);
     };
   }, []);
 
@@ -95,14 +102,16 @@ export default function App() {
   };
 
   const phase = hud?.phase ?? 'title';
+  const showTouchControls =
+    settings.touchControls === 'on' || (settings.touchControls !== 'off' && isTouchDevice);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#09060c]">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#09060c]">
       {/* Isolated WebGL canvas mount — React HUD state updates never tear down the 3D scene */}
       <div
         ref={mountRef}
         data-testid="game-canvas-mount"
-        className="absolute inset-0 w-full h-full"
+        className="absolute inset-0 w-full h-full touch-none"
       />
 
       {hud && phase === 'title' && (
@@ -136,14 +145,23 @@ export default function App() {
       {hud && (phase === 'playing' || phase === 'paused' || phase === 'perk-select' || phase === 'urn-select') && (
         <HudOverlay
           hud={hud}
+          showTouchControls={showTouchControls}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onPause={() => engineRef.current?.pauseGame()}
           onRestart={handleStart}
           onTogglePerks={() => setShowPerks((v) => !v)}
           onSwitchWeapon={(wid) => engineRef.current?.switchWeaponPublic(wid)}
+          onCycleWeapon={(delta) => engineRef.current?.cycleWeaponPublic(delta)}
           onTriggerBell={() => engineRef.current?.triggerBellPublic()}
           onTriggerUlt={() => engineRef.current?.triggerUltPublic()}
+          onTriggerAlt={() => engineRef.current?.triggerAltPublic()}
           onTriggerSpecial={() => engineRef.current?.triggerSpecialPublic()}
+          onTriggerJump={(pressed) => engineRef.current?.triggerJumpPublic(pressed)}
+          onTriggerDodge={() => engineRef.current?.triggerDodgePublic()}
+          onTriggerShrine={() => engineRef.current?.triggerShrinePublic()}
+          onTouchMove={(nx, ny) => engineRef.current?.setTouchMove(nx, ny)}
+          onTouchFire={(held) => engineRef.current?.setTouchFire(held)}
+          onTouchLookDelta={(dx, dy) => engineRef.current?.feedTouchLookDelta(dx, dy)}
         />
       )}
 

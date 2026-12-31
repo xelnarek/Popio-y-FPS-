@@ -9,6 +9,7 @@ import {
   buildBurnZoneMesh,
   buildCathedralArena,
   buildCentipedeSegmentMesh,
+  buildConsecrationZoneMesh,
   buildEmbeddedBoltMesh,
   buildEmberWaveMesh,
   buildEnemyMesh,
@@ -19,9 +20,12 @@ import {
   buildLightningArcMesh,
   buildPickupMesh,
   buildPlayerProjectileMesh,
+  buildRelicChestMesh,
   buildScorchDecalMesh,
   buildSealShrine,
   buildShrineMesh,
+  buildSupplyUrnMesh,
+  buildVoidRiftMesh,
   buildVortexMesh,
   buildWeaponViewModel,
   WeaponViewPack,
@@ -38,6 +42,7 @@ import {
   chargeTransmutation,
   CLASSES,
   computeAshesEarned,
+  computeAtmosphericFogParams,
   computeCritChance,
   computeDamage,
   DEFAULT_META,
@@ -53,8 +58,13 @@ import {
   NEUTRAL_RESOLVE,
   PACT_MAP,
   pickPerkChoices,
+  pickWaveEnemyKind,
   powerXpRequired,
+  rollEnemyPrefix,
   rollResolveTest,
+  rollStageAnomaly,
+  sampleArenaGroundHeight,
+  STAGE_ANOMALY_MAP,
   sumPerkModifiers,
   tickSanityAndLight,
   tickStatuses,
@@ -71,10 +81,12 @@ import {
   CutsceneState,
   DifficultyId,
   EnemyKind,
+  EnemyPrefixDef,
   FloatingDamageNumber,
   GamePhase,
   GameSettings,
   HudSnapshot,
+  MapEventKind,
   MetaProgress,
   MetaUpgradeId,
   PactId,
@@ -83,6 +95,7 @@ import {
   ResolveState,
   RunSummary,
   ShrineKind,
+  StageAnomalyDef,
   StatusEffects,
   StatusType,
   UrnChoice,
@@ -158,6 +171,7 @@ interface EnemyActor {
   trailHistory?: Array<{ x: number; z: number }>;
   attackHitDone?: boolean;
   isRecoveryVulnerable?: boolean;
+  prefix: EnemyPrefixDef;
 }
 
 interface SealActor {
@@ -373,6 +387,48 @@ interface DamagePopup {
   maxLife: number;
 }
 
+interface ConsecrationZone {
+  id: number;
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+  maxLife: number;
+}
+
+interface RelicChest {
+  id: number;
+  group: THREE.Group;
+  lid: THREE.Group;
+  crystal: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  opened: boolean;
+  life: number;
+}
+
+interface VoidRift {
+  id: number;
+  group: THREE.Group;
+  core: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  timer: number;
+}
+
+interface SupplyUrn {
+  id: number;
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  smashed: boolean;
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onGameOver: (summary: RunSummary) => void;
@@ -568,6 +624,14 @@ export class EldritchGameEngine {
   private damagePopups: DamagePopup[] = [];
   private tetherLines: THREE.Line[] = [];
   private pickups: PickupActor[] = [];
+  private consecrationZones: ConsecrationZone[] = [];
+  private relicChests: RelicChest[] = [];
+  private voidRifts: VoidRift[] = [];
+  private supplyUrns: SupplyUrn[] = [];
+  private stageAnomaly: StageAnomalyDef = STAGE_ANOMALY_MAP.none;
+  private inConsecration = false;
+  private jumpPadCooldown = 0;
+  private mapEventTimer = 9.0;
 
   // Input state
   private keys = new Set<string>();
@@ -580,6 +644,11 @@ export class EldritchGameEngine {
   private touchLookId: number | null = null;
   private lastTouchX = 0;
   private lastTouchY = 0;
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchFireHeld = false;
+  private keyFireHeld = false;
+  private wheelCooldownUntil = 0;
 
   // Frame loop control
   private frameId = 0;
@@ -621,6 +690,7 @@ export class EldritchGameEngine {
     reduceFlash: false,
     masterVolume: 70,
     mouseSensitivity: 1.0,
+    touchControls: 'auto',
   };
   private readonly SETTINGS_KEY = 'gwiazda_popiolu_settings_v1';
 
@@ -685,11 +755,12 @@ export class EldritchGameEngine {
       this.keyLight.castShadow = true;
       this.keyLight.shadow.mapSize.set(1024, 1024);
       this.keyLight.shadow.camera.near = 2;
-      this.keyLight.shadow.camera.far = 75;
-      this.keyLight.shadow.camera.left = -28;
-      this.keyLight.shadow.camera.right = 28;
-      this.keyLight.shadow.camera.top = 28;
-      this.keyLight.shadow.camera.bottom = -28;
+      this.keyLight.shadow.camera.far = 92;
+      this.keyLight.shadow.camera.left = -38;
+      this.keyLight.shadow.camera.right = 38;
+      this.keyLight.shadow.camera.top = 38;
+      this.keyLight.shadow.camera.bottom = -38;
+      this.keyLight.shadow.radius = 2.5;
       this.keyLight.shadow.bias = -0.0005;
       this.keyLight.shadow.normalBias = 0.02;
     }
@@ -862,6 +933,10 @@ export class EldritchGameEngine {
     this.renderer.setSize(w, h);
   }
 
+  private onWindowResize = () => {
+    this.handleResize();
+  };
+
   private onKeyDown = (e: KeyboardEvent) => {
     const code = e.code;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code)) {
@@ -887,10 +962,15 @@ export class EldritchGameEngine {
     }
 
     if (code === 'KeyR') {
-      if (this.phase === 'playing' && !this.cutscene && this.activateNearbyShrine()) {
+      if (this.phase === 'playing' && !this.cutscene) {
+        if (e.shiftKey) {
+          this.startRun(this.selectedClass);
+        } else {
+          this.activateNearbyShrine();
+        }
         return;
       }
-      if (this.phase === 'playing' || this.phase === 'paused' || this.phase === 'gameover') {
+      if (this.phase === 'paused' || this.phase === 'gameover') {
         this.startRun(this.selectedClass);
       }
       return;
@@ -911,23 +991,36 @@ export class EldritchGameEngine {
     if (code === 'KeyQ') this.tryRingBell();
     if (code === 'KeyE') this.tryUseUlt();
     if (code === 'KeyF') this.tryFireSpecial();
-    if (code === 'Digit1') this.switchWeapon('lanca');
-    if (code === 'Digit2') this.switchWeapon('garlacz');
-    if (code === 'Digit3') this.switchWeapon('gwiazda');
-    if (code === 'Digit4') this.switchWeapon('kadzielnica');
-    if (code === 'Digit5') this.switchWeapon('grimoire');
-    if (code === 'Digit6') this.switchWeapon('kusza');
-    if (code === 'Digit7') this.switchWeapon('berlo');
+    if (code === 'KeyJ') {
+      this.keyFireHeld = true;
+      this.tryFire(false);
+    }
+    if (code === 'KeyK' || code === 'KeyV') this.tryFire(true);
+    if (code === 'KeyC' || code === 'BracketRight') this.cycleWeaponPublic(1);
+    if (code === 'KeyZ' || code === 'KeyX' || code === 'BracketLeft') this.cycleWeaponPublic(-1);
+    if (code === 'Digit1' || code === 'Numpad1') this.switchWeapon('lanca');
+    if (code === 'Digit2' || code === 'Numpad2') this.switchWeapon('garlacz');
+    if (code === 'Digit3' || code === 'Numpad3') this.switchWeapon('gwiazda');
+    if (code === 'Digit4' || code === 'Numpad4') this.switchWeapon('kadzielnica');
+    if (code === 'Digit5' || code === 'Numpad5') this.switchWeapon('grimoire');
+    if (code === 'Digit6' || code === 'Numpad6') this.switchWeapon('kusza');
+    if (code === 'Digit7' || code === 'Numpad7') this.switchWeapon('berlo');
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    if (e.code === 'KeyJ') this.keyFireHeld = false;
     if (e.code === 'Space' && this.pvy > 2.2) this.pvy *= 0.48;
   };
 
   private onBlur = () => {
     this.keys.clear();
     this.mouseFireHeld = false;
+    this.keyFireHeld = false;
+    this.touchFireHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchLookId = null;
     this.draggingLook = false;
   };
 
@@ -935,13 +1028,18 @@ export class EldritchGameEngine {
     if (document.hidden) {
       this.keys.clear();
       this.mouseFireHeld = false;
+      this.keyFireHeld = false;
+      this.touchFireHeld = false;
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchLookId = null;
       this.draggingLook = false;
     }
   };
 
   private onMouseDown = (e: MouseEvent) => {
     if (this.phase !== 'playing') return;
-    if ((e.target as HTMLElement)?.closest('button')) return;
+    if ((e.target as HTMLElement)?.closest('button, [data-touch-control]')) return;
     this.audio.unlock();
     if (this.cutscene) {
       this.skipCutscene();
@@ -999,8 +1097,12 @@ export class EldritchGameEngine {
 
   private onTouchStart = (e: TouchEvent) => {
     if (this.phase !== 'playing') return;
-    if ((e.target as HTMLElement)?.closest('button')) return;
+    if ((e.target as HTMLElement)?.closest('button, [data-touch-control]')) return;
     this.audio.unlock();
+    if (this.cutscene) {
+      this.skipCutscene();
+      return;
+    }
     if (e.changedTouches.length > 0 && this.touchLookId === null) {
       const t = e.changedTouches[0];
       this.touchLookId = t.identifier;
@@ -1018,8 +1120,7 @@ export class EldritchGameEngine {
         const dy = t.clientY - this.lastTouchY;
         this.lastTouchX = t.clientX;
         this.lastTouchY = t.clientY;
-        this.yaw -= dx * 0.0045;
-        this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0042, -0.78, 0.85);
+        this.feedTouchLookDelta(dx, dy);
         break;
       }
     }
@@ -1035,10 +1136,12 @@ export class EldritchGameEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (this.phase !== 'playing') return;
-    const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
-    const next = (idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    this.switchWeapon(WEAPON_ORDER[next]);
+    if (this.phase !== 'playing' || this.cutscene) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now < this.wheelCooldownUntil || Math.abs(e.deltaY) < 4) return;
+    this.wheelCooldownUntil = now + 85;
+    this.cycleWeaponPublic(e.deltaY > 0 ? 1 : -1);
   };
 
   private onContextMenu = (e: MouseEvent) => {
@@ -1057,6 +1160,8 @@ export class EldritchGameEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('resize', this.onWindowResize);
+    window.visualViewport?.addEventListener('resize', this.onWindowResize);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('mousedown', this.onMouseDown);
@@ -1065,7 +1170,8 @@ export class EldritchGameEngine {
     this.renderer.domElement.addEventListener('touchstart', this.onTouchStart, { passive: true });
     this.renderer.domElement.addEventListener('touchmove', this.onTouchMove, { passive: true });
     this.renderer.domElement.addEventListener('touchend', this.onTouchEnd, { passive: true });
-    this.renderer.domElement.addEventListener('wheel', this.onWheel, { passive: true });
+    this.renderer.domElement.addEventListener('touchcancel', this.onTouchEnd, { passive: true });
+    window.addEventListener('wheel', this.onWheel, { passive: false });
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
   }
 
@@ -1116,9 +1222,71 @@ export class EldritchGameEngine {
   }
 
   public triggerSpecialPublic() {
-    if (this.phase !== 'playing') return;
+    if (this.phase !== 'playing' || this.cutscene) return;
     this.audio.unlock();
     this.tryFireSpecial();
+  }
+
+  public triggerAltPublic() {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    this.audio.unlock();
+    this.tryFire(true);
+  }
+
+  public cycleWeaponPublic(delta: 1 | -1) {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    this.audio.unlock();
+    const idx = WEAPON_ORDER.indexOf(this.activeWeapon);
+    const next = (idx + delta + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+    this.switchWeapon(WEAPON_ORDER[next]);
+  }
+
+  public setTouchMove(nx: number, ny: number) {
+    this.touchMoveX = Math.max(-1, Math.min(1, nx));
+    this.touchMoveZ = Math.max(-1, Math.min(1, ny));
+  }
+
+  public setTouchFire(held: boolean) {
+    if (this.phase !== 'playing') {
+      this.touchFireHeld = false;
+      return;
+    }
+    this.audio.unlock();
+    const wasHeld = this.touchFireHeld;
+    this.touchFireHeld = held;
+    if (held && !wasHeld && !this.cutscene) {
+      this.tryFire(false);
+    }
+  }
+
+  public feedTouchLookDelta(dx: number, dy: number) {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    if (Math.abs(dx) > 160 || Math.abs(dy) > 160) return;
+    const sens = this.settings.mouseSensitivity;
+    this.yaw -= dx * 0.0052 * sens;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0046 * sens, -0.78, 0.85);
+  }
+
+  public triggerJumpPublic(pressed: boolean) {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    this.audio.unlock();
+    if (pressed) {
+      this.jumpBufferTimer = 0.14;
+    } else if (this.pvy > 2.2) {
+      this.pvy *= 0.48;
+    }
+  }
+
+  public triggerDodgePublic() {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    this.audio.unlock();
+    this.dodgeBufferTimer = 0.14;
+  }
+
+  public triggerShrinePublic() {
+    if (this.phase !== 'playing' || this.cutscene) return;
+    this.audio.unlock();
+    this.activateNearbyShrine();
   }
 
   public setPendingPact(pactId: PactId) {
@@ -1166,6 +1334,10 @@ export class EldritchGameEngine {
             typeof parsed.mouseSensitivity === 'number'
               ? Math.max(0.4, Math.min(2.0, parsed.mouseSensitivity))
               : 1.0,
+          touchControls:
+            parsed.touchControls === 'on' || parsed.touchControls === 'off'
+              ? parsed.touchControls
+              : 'auto',
         };
       }
     } catch {
@@ -1187,6 +1359,9 @@ export class EldritchGameEngine {
     const shadowsOn = !this.isSoftwareGl && this.settings.quality !== 'niski';
     this.renderer.shadowMap.enabled = shadowsOn;
     this.keyLight.castShadow = shadowsOn;
+    if (this.arena?.volumetricShafts) {
+      this.arena.volumetricShafts.visible = this.settings.quality !== 'niski';
+    }
     if (this.ashPoints) {
       this.ashPoints.visible = this.settings.quality !== 'niski';
     }
@@ -1251,6 +1426,11 @@ export class EldritchGameEngine {
     document.exitPointerLock?.();
     this.keys.clear();
     this.mouseFireHeld = false;
+    this.keyFireHeld = false;
+    this.touchFireHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchLookId = null;
     this.setPhase('paused');
   }
 
@@ -1258,6 +1438,10 @@ export class EldritchGameEngine {
     if (this.phase !== 'paused') return;
     this.keys.clear();
     this.mouseFireHeld = false;
+    this.keyFireHeld = false;
+    this.touchFireHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
     this.lastTime = performance.now();
     this.setPhase('playing');
   }
@@ -1353,6 +1537,11 @@ export class EldritchGameEngine {
     }
     this.keys.clear();
     this.mouseFireHeld = false;
+    this.keyFireHeld = false;
+    this.touchFireHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchLookId = null;
     this.clearDynamicEntities();
 
     const cls = CLASSES[this.selectedClass];
@@ -1414,13 +1603,17 @@ export class EldritchGameEngine {
 
     this.px = 0;
     this.py = 0;
-    this.pz = 14.5;
+    this.pz = 19.5;
     this.pvx = 0;
     this.pvy = 0;
     this.pvz = 0;
     this.yaw = 0;
     this.pitch = 0.02;
     this.grounded = true;
+    this.inConsecration = false;
+    this.jumpPadCooldown = 0;
+    this.mapEventTimer = 9.0;
+    this.stageAnomaly = STAGE_ANOMALY_MAP.none;
 
     this.advanceToStage(1);
     this.camera.position.set(this.px, this.py + 1.72, this.pz);
@@ -1449,6 +1642,21 @@ export class EldritchGameEngine {
     }
   }
 
+  private disposeObject3D(root: THREE.Object3D) {
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose();
+        if (Array.isArray(m.material)) {
+          for (const mat of m.material) mat.dispose();
+        } else {
+          m.material?.dispose();
+        }
+      }
+    });
+    this.scene.remove(root);
+  }
+
   private advanceToStage(stageNum: number) {
     this.stage = stageNum;
     this.wave = stageNum;
@@ -1456,6 +1664,10 @@ export class EldritchGameEngine {
     this.shrineRushTimer = 0;
     this.activePactId = this.pendingPactId;
     this.pendingPactId = 'none';
+    this.stageAnomaly = rollStageAnomaly(stageNum);
+    this.mapEventTimer =
+      this.stageAnomaly.id === 'burza_pustki' || this.stageAnomaly.id === 'laska_popiolu' ? 7.0 : 10.5;
+
     const pact = PACT_MAP[this.activePactId];
     const cfg = getStageConfig(stageNum, stageNum);
     this.eventMode = cfg.mode;
@@ -1469,17 +1681,25 @@ export class EldritchGameEngine {
     this.seals = [];
     this.spawnStageSeals(cfg.targetSeals);
     this.spawnStageShrine(stageNum);
+    this.spawnStageUrns();
 
     if (cfg.mode === 'miniboss') {
-      this.spawnEnemy('miniboss', 0, -9.5);
-      this.spawnFloorRing(0, -9.5, 0xc83228, 12, 0.9);
-      this.triggerCutscene('miniboss', 0, -9.5);
+      this.spawnEnemy('miniboss', 0, -10.5);
+      this.spawnFloorRing(0, -10.5, 0xc83228, 12, 0.9);
+      this.triggerCutscene('miniboss', 0, -10.5);
       this.showNarrator('Rzeźnik-Inkwizytor wychodzi z popiołów! Pokonaj go po Skrzynię Zaćmienia!', 'danger', 4.2);
     } else if (cfg.mode === 'boss') {
-      this.spawnEnemy('przeor', 0, -10.5);
-      this.spawnFloorRing(0, -10.5, 0xff4f42, 16, 1.0);
-      this.triggerCutscene('boss', 0, -10.5);
+      this.spawnEnemy('przeor', 0, -11.5);
+      this.spawnFloorRing(0, -11.5, 0xff4f42, 16, 1.0);
+      this.triggerCutscene('boss', 0, -11.5);
       this.showNarrator('Przeor Zgnilizny zstępuje pod czarnym słońcem!', 'danger', 4.2);
+    } else if (this.stageAnomaly.id !== 'none') {
+      const pactNote = pact.id !== 'none' ? ` · ${pact.name}` : '';
+      this.showNarrator(
+        `Etap ${stageNum}/${TOTAL_STAGES}${pactNote} · ANOMALIA: ${this.stageAnomaly.name.toUpperCase()} — ${this.stageAnomaly.desc}`,
+        'danger',
+        3.8,
+      );
     } else if (stageNum > 1) {
       const pactNote = pact.id !== 'none' ? ` · ${pact.name}` : '';
       this.showNarrator(
@@ -1489,25 +1709,172 @@ export class EldritchGameEngine {
       );
     }
 
-    this.spawnEnemy('kultysta', -5.4, -1.8);
-    this.spawnEnemy('akolita', 5.8, -3.2);
-    this.spawnEnemy('pijawka', -2.2, -5.2);
-    this.spawnEnemy('cherub', 3.4, -8.5);
+    this.spawnEnemy('kultysta', -8.4, -2.5);
+    this.spawnEnemy('akolita', 8.8, -3.5);
+    this.spawnEnemy('pijawka', -3.6, -9.2);
+    this.spawnEnemy('cherub', 5.2, -10.5);
     if (stageNum >= 2) {
-      this.spawnEnemy('upior', -9.2, -9.0);
-      this.spawnEnemy('dzwonnik', 7.8, -9.0);
-      this.spawnEnemy('ropucha', -7.2, -12.0);
-      this.spawnEnemy('zjawa', 9.2, -5.0);
-      this.spawnEnemy('stonoga', 0, -14.5);
+      this.spawnEnemy('upior', -11.5, -10.0);
+      this.spawnEnemy('dzwonnik', 11.2, -9.5);
+      this.spawnEnemy('ropucha', -9.2, -16.0);
+      this.spawnEnemy('zjawa', 12.2, -6.0);
+      this.spawnEnemy('stonoga', 0, -19.5);
     }
     if (stageNum >= 3) {
-      this.spawnEnemy('straznik', 8.5, -2.5);
-      this.spawnEnemy('kat', -8.2, -8.5);
-      this.spawnEnemy('monolit', 0, -13.0);
-      this.spawnEnemy('gigant', 7.5, -13.5);
+      this.spawnEnemy('straznik', 11.5, -3.5);
+      this.spawnEnemy('kat', -11.2, -11.5);
+      this.spawnEnemy('monolit', 0, -24.5);
+      this.spawnEnemy('gigant', 9.5, -17.5);
     }
     if (stageNum >= 4) {
-      this.spawnEnemy('herold', -8.5, -2.5);
+      this.spawnEnemy('herold', -11.5, -3.5);
+    }
+  }
+
+  private isBlockedSpot(x: number, z: number, pad = 2.4): boolean {
+    if (this.arena.colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.radius + pad)) return true;
+    if (this.arena.jumpPads.some((jp) => Math.hypot(x - jp.x, z - jp.z) < jp.radius + pad)) return true;
+    return false;
+  }
+
+  private spawnStageUrns() {
+    for (const u of this.supplyUrns) this.disposeObject3D(u.mesh);
+    this.supplyUrns = [];
+    const candidates: Array<[number, number]> = [
+      [-22.5, -4.5],
+      [22.5, -4.5],
+      [-22.5, 4.5],
+      [22.5, 4.5],
+      [-4.2, -24.5],
+      [4.2, -24.5],
+      [-17.2, -17.2],
+      [17.2, -17.2],
+      [-17.2, 17.2],
+      [17.2, 17.2],
+    ];
+    for (const [x, z] of candidates) {
+      if (this.supplyUrns.length >= 7) break;
+      if (Math.random() > 0.72) continue;
+      if (this.isBlockedSpot(x, z, 1.3)) continue;
+      const y = sampleArenaGroundHeight(x, z, this.arena.platforms);
+      const mesh = buildSupplyUrnMesh();
+      mesh.position.set(x, y, z);
+      this.scene.add(mesh);
+      this.supplyUrns.push({ id: this.nextId++, mesh, x, y, z, smashed: false });
+    }
+  }
+
+  private smashSupplyUrn(urn: SupplyUrn) {
+    if (urn.smashed) return;
+    urn.smashed = true;
+    this.disposeObject3D(urn.mesh);
+    this.audio.playCenserShatter();
+    this.emitParticles(urn.x, urn.y + 0.7, urn.z, 12, 0xff8b30, 5.8);
+    this.spawnArmorShards(urn.x, urn.y + 0.6, urn.z, 0, 1, 4, 'bone', 0.85);
+    this.powerXp += 16;
+    this.checkPowerUp();
+    this.bell = this.bellChargeGain(6);
+    if (Math.random() < 0.65) {
+      const roll = Math.random();
+      const kind = roll < 0.4 ? 'light' : roll < 0.75 ? 'hp' : 'sanity';
+      const mesh = buildPickupMesh(kind);
+      mesh.position.set(urn.x, urn.y, urn.z);
+      this.scene.add(mesh);
+      this.pickups.push({ mesh, kind, x: urn.x, z: urn.z, life: 16, phase: Math.random() * 6 });
+    }
+  }
+
+  private openRelicChest(chest: RelicChest) {
+    if (chest.opened) return;
+    chest.opened = true;
+    chest.lid.rotation.x = -1.65;
+    chest.crystal.visible = false;
+    this.audio.playSealBreak();
+    this.spawnFloorRing(chest.x, chest.z, 0xffd27a, 6.2, 0.52);
+    this.emitParticles(chest.x, chest.y + 1.2, chest.z, 24, 0xffd27a, 8.2);
+    this.bell = this.bellChargeGain(26);
+    this.powerXp += 48;
+    this.checkPowerUp();
+    this.score += 180;
+    this.bestScore = advanceBestScore(this.bestScore, this.score);
+    const kinds: Array<'hp' | 'light' | 'sanity'> = ['hp', 'light', 'sanity'];
+    for (let i = 0; i < 2; i++) {
+      const k = kinds[Math.floor(Math.random() * kinds.length)];
+      const ox = chest.x + (i === 0 ? -1.1 : 1.1);
+      const oz = chest.z + 0.9;
+      const mesh = buildPickupMesh(k);
+      mesh.position.set(ox, sampleArenaGroundHeight(ox, oz, this.arena.platforms), oz);
+      this.scene.add(mesh);
+      this.pickups.push({ mesh, kind: k, x: ox, z: oz, life: 18, phase: Math.random() * 6 });
+    }
+    if (Math.random() < 0.45) {
+      this.spawnEnemy('upior', chest.x - 4.5, chest.z - 2);
+      this.spawnEnemy('kultysta', chest.x + 4.5, chest.z - 2);
+      this.showNarrator('SKRZYNIA RELIKTÓW OTWARTA! Zasadzka z cieni (+48 XP, +26% Dzwon)!', 'danger', 3.0);
+    } else {
+      this.showNarrator('SKRZYNIA RELIKTÓW: Łup popiołów (+48 XP, +26% Dzwon)!', 'virtue', 2.8);
+    }
+    this.disposeObject3D(chest.group);
+    this.pushHudSnapshot(true);
+  }
+
+  private spawnMapRandomEvent() {
+    const events: MapEventKind[] = ['consecration', 'chest', 'rift', 'storm'];
+    const kind = events[Math.floor(Math.random() * events.length)];
+
+    let ang = Math.random() * Math.PI * 2;
+    let dist = 9.5 + Math.random() * 14.5;
+    let x = Math.cos(ang) * dist;
+    let z = Math.sin(ang) * dist;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!this.isBlockedSpot(x, z, 2.5)) break;
+      ang += 0.45;
+      dist = 10 + (attempt % 4) * 4.5;
+      x = Math.cos(ang) * dist;
+      z = Math.sin(ang) * dist;
+    }
+    const y = sampleArenaGroundHeight(x, z, this.arena.platforms);
+
+    if (kind === 'consecration') {
+      if (this.consecrationZones.length >= 2) {
+        const old = this.consecrationZones.shift();
+        if (old) this.disposeObject3D(old.group);
+      }
+      const built = buildConsecrationZoneMesh();
+      built.group.position.set(x, y, z);
+      this.scene.add(built.group);
+      this.consecrationZones.push({ id: this.nextId++, ...built, x, y, z, life: 11.5, maxLife: 11.5 });
+      this.spawnFloorRing(x, z, 0xffd27a, 6.5, 0.5);
+      this.showNarrator('KRĄG KONSEKRACJI! Wejdź po szybszy ogień i odnowę Poczytalności!', 'virtue', 3.0);
+    } else if (kind === 'chest') {
+      if (this.relicChests.length >= 2) {
+        const old = this.relicChests.shift();
+        if (old) this.disposeObject3D(old.group);
+      }
+      const built = buildRelicChestMesh();
+      built.group.position.set(x, y, z);
+      this.scene.add(built.group);
+      this.relicChests.push({ id: this.nextId++, ...built, x, y, z, opened: false, life: 24.0 });
+      this.spawnFloorRing(x, z, 0xffd27a, 5.5, 0.5);
+      this.showNarrator('PRZEKLĘTA SKRZYNIA pojawiła się w katedrze! Zbliż się [R] lub strzel!', 'virtue', 3.0);
+    } else if (kind === 'rift') {
+      const built = buildVoidRiftMesh();
+      built.group.position.set(x, y, z);
+      this.scene.add(built.group);
+      this.voidRifts.push({ id: this.nextId++, ...built, x, y, z, timer: 2.6 });
+      this.audio.playTelegraph('chant');
+      this.showNarrator('SZCZELINA PUSTKI otwiera się w katedrze! Strzeż się wyłomu!', 'danger', 2.8);
+    } else {
+      const strikes = this.stage >= 3 ? 5 : 4;
+      for (let i = 0; i < strikes; i++) {
+        const sa = Math.random() * Math.PI * 2;
+        const sr = 6 + Math.random() * 20;
+        const hx = i === 0 ? this.px + (Math.random() - 0.5) * 4 : Math.cos(sa) * sr;
+        const hz = i === 0 ? this.pz + (Math.random() - 0.5) * 4 : Math.sin(sa) * sr;
+        this.spawnAshHazard(hx, hz);
+      }
+      this.audio.playTelegraph('boss');
+      this.showNarrator('BURZA OTCHŁANI! Wyładowania uderzają w posadzkę!', 'danger', 2.8);
     }
   }
 
@@ -1517,19 +1884,19 @@ export class EldritchGameEngine {
     const kinds: ShrineKind[] = ['krew', 'lampa', 'czas'];
     const kind = kinds[(stageNum + Math.floor(Math.random() * 3)) % kinds.length];
     let ang = Math.random() * Math.PI * 2;
-    let dist = 10.2;
+    let dist = 13.5;
     let x = Math.cos(ang) * dist;
     let z = Math.sin(ang) * dist;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      const collides = this.arena.colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.radius + 2.4);
-      if (!collides) break;
-      ang += 0.35;
-      dist = 9.0 + (attempt % 3) * 1.4;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (!this.isBlockedSpot(x, z, 2.5)) break;
+      ang += 0.42;
+      dist = 11.5 + (attempt % 4) * 2.2;
       x = Math.cos(ang) * dist;
       z = Math.sin(ang) * dist;
     }
+    const y = sampleArenaGroundHeight(x, z, this.arena.platforms);
     const built = buildShrineMesh(kind);
-    built.group.position.set(x, 0, z);
+    built.group.position.set(x, y, z);
     this.scene.add(built.group);
     this.shrines.push({ id: this.nextId++, kind, ...built, x, z, used: false });
   }
@@ -1543,7 +1910,18 @@ export class EldritchGameEngine {
     return null;
   }
 
+  private getNearbyChest(): RelicChest | null {
+    for (const ch of this.relicChests) {
+      if (!ch.opened && Math.hypot(this.px - ch.x, this.pz - ch.z) <= 3.8) {
+        return ch;
+      }
+    }
+    return null;
+  }
+
   private getNearbyShrinePrompt(): string | null {
+    const ch = this.getNearbyChest();
+    if (ch) return '[R] Otwórz Skrzynię Reliktów (lub strzel)';
     const sh = this.getNearbyShrine();
     if (!sh) return null;
     if (sh.kind === 'krew') return '[R] Kapliczka Krwi (-18 PŻ → +15% dmg i +50% Dzwonu)';
@@ -1552,6 +1930,11 @@ export class EldritchGameEngine {
   }
 
   private activateNearbyShrine(): boolean {
+    const ch = this.getNearbyChest();
+    if (ch) {
+      this.openRelicChest(ch);
+      return true;
+    }
     const sh = this.getNearbyShrine();
     if (!sh) return false;
     sh.used = true;
@@ -1582,13 +1965,14 @@ export class EldritchGameEngine {
     for (const s of this.seals) this.scene.remove(s.group);
     this.seals = [];
     const positions = [
-      [-8, -4],
-      [8, -4],
-      [0, -9],
+      [-10, -6],
+      [10, -6],
+      [0, -11],
     ];
     for (const [x, z] of positions) {
+      const y = sampleArenaGroundHeight(x, z, this.arena.platforms);
       const built = buildSealShrine(this.textures);
-      built.group.position.set(x, 0, z);
+      built.group.position.set(x, y, z);
       this.scene.add(built.group);
       this.seals.push({
         id: this.nextId++,
@@ -1606,20 +1990,19 @@ export class EldritchGameEngine {
   private spawnStageSeals(count: number) {
     for (let i = 0; i < count; i++) {
       let angle = ((i + 0.5) / count) * Math.PI * 2 + Math.PI * 0.15;
-      let dist = 7.8 + (i % 2) * 3.8;
+      let dist = 10.5 + (i % 2) * 5.2;
       let x = Math.cos(angle) * dist;
       let z = Math.sin(angle) * dist;
-      // Ensure no seal spawns inside an arena pillar collider
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const collides = this.arena.colliders.some((c) => Math.hypot(x - c.x, z - c.z) < c.radius + 2.4);
-        if (!collides) break;
-        angle += 0.24;
-        dist = 7.2 + (attempt % 3) * 2.5;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        if (!this.isBlockedSpot(x, z, 2.5)) break;
+        angle += 0.28;
+        dist = 10.0 + (attempt % 4) * 3.0;
         x = Math.cos(angle) * dist;
         z = Math.sin(angle) * dist;
       }
+      const y = sampleArenaGroundHeight(x, z, this.arena.platforms);
       const built = buildSealShrine(this.textures);
-      built.group.position.set(x, 0, z);
+      built.group.position.set(x, y, z);
       this.scene.add(built.group);
       this.seals.push({
         id: this.nextId++,
@@ -1702,6 +2085,14 @@ export class EldritchGameEngine {
     this.impactMarks = [];
     for (const sh of this.shrines) this.scene.remove(sh.group);
     this.shrines = [];
+    for (const cz of this.consecrationZones) this.disposeObject3D(cz.group);
+    this.consecrationZones = [];
+    for (const ch of this.relicChests) this.disposeObject3D(ch.group);
+    this.relicChests = [];
+    for (const vr of this.voidRifts) this.disposeObject3D(vr.group);
+    this.voidRifts = [];
+    for (const u of this.supplyUrns) this.disposeObject3D(u.mesh);
+    this.supplyUrns = [];
     for (const e of this.enemies) {
       if (e.segments) for (const seg of e.segments) this.scene.remove(seg);
     }
@@ -1715,6 +2106,7 @@ export class EldritchGameEngine {
     for (const k of this.pickups) this.scene.remove(k.mesh);
     this.pickups = [];
     this.cutscene = null;
+    this.inConsecration = false;
     this.arena.eyeGazeCone.visible = false;
     this.arena.eyeGazeRing.visible = false;
   }
@@ -1820,7 +2212,10 @@ export class EldritchGameEngine {
     } else {
       if (this.fireCooldown > 0) return;
       const fireRateMult =
-        (this.transmuteActive ? 0.72 : 1) * (this.combo >= 5 ? 0.85 : 1) * (this.shrineRushTimer > 0 ? 0.75 : 1);
+        (this.transmuteActive ? 0.72 : 1) *
+        (this.combo >= 5 ? 0.85 : 1) *
+        (this.shrineRushTimer > 0 ? 0.75 : 1) *
+        (this.inConsecration ? 0.68 : 1);
       this.fireCooldown = def.fireRate * fireRateMult;
     }
 
@@ -1869,7 +2264,38 @@ export class EldritchGameEngine {
     const convergence = _v2.copy(camPos).addScaledVector(_forward, Math.max(4, targetDist));
 
     const pact = PACT_MAP[this.activePactId];
-    const metaDmgMult = (1 + (this.meta.upgrades?.dmg || 0) * 0.07) * this.stageShrineDmgMult;
+    const metaDmgMult =
+      (1 + (this.meta.upgrades?.dmg || 0) * 0.07) * this.stageShrineDmgMult * this.stageAnomaly.playerDmgMult;
+
+    // Hitscan check against destructible urns & chests
+    if (def.isChainLightning || (def.isHitscan && !isAlt)) {
+      for (const urn of this.supplyUrns) {
+        if (urn.smashed) continue;
+        const dx = urn.x - camPos.x;
+        const dy = urn.y + 0.65 - camPos.y;
+        const dz = urn.z - camPos.z;
+        const proj = dx * _forward.x + dy * _forward.y + dz * _forward.z;
+        if (proj < 0.8 || proj > def.range) continue;
+        const dSq =
+          (urn.x - (camPos.x + _forward.x * proj)) ** 2 +
+          (urn.y + 0.65 - (camPos.y + _forward.y * proj)) ** 2 +
+          (urn.z - (camPos.z + _forward.z * proj)) ** 2;
+        if (dSq <= 0.9 * 0.9) this.smashSupplyUrn(urn);
+      }
+      for (const ch of this.relicChests) {
+        if (ch.opened) continue;
+        const dx = ch.x - camPos.x;
+        const dy = ch.y + 0.7 - camPos.y;
+        const dz = ch.z - camPos.z;
+        const proj = dx * _forward.x + dy * _forward.y + dz * _forward.z;
+        if (proj < 0.8 || proj > def.range) continue;
+        const dSq =
+          (ch.x - (camPos.x + _forward.x * proj)) ** 2 +
+          (ch.y + 0.7 - (camPos.y + _forward.y * proj)) ** 2 +
+          (ch.z - (camPos.z + _forward.z * proj)) ** 2;
+        if (dSq <= 1.25 * 1.25) this.openRelicChest(ch);
+      }
+    }
 
     // Chain-lightning storm arcs for Berło Zaćmienia (LPM & Alt)
     if (def.isChainLightning) {
@@ -1909,7 +2335,9 @@ export class EldritchGameEngine {
             this.resolve,
             this.transmuteActive,
             this.inEyeGaze,
-          ) + pact.critBonus,
+          ) +
+            pact.critBonus +
+            this.stageAnomaly.critBonus,
         );
         const chainTargets: Array<{ enemy: EnemyActor; hitY: number; jump: number }> = [
           { enemy: primaryHit.enemy, hitY: primaryHit.hitY, jump: 0 },
@@ -2027,7 +2455,10 @@ export class EldritchGameEngine {
         const tFloor = (0.08 - camPos.y) / _forward.y;
         if (tFloor > 1.2 && tFloor < def.range && Math.hypot(camPos.x + _forward.x * tFloor, camPos.z + _forward.z * tFloor) < ARENA_RADIUS) {
           worldDist = tFloor;
-          this.spawnWorldImpactMark(camPos.x + _forward.x * tFloor, 0.048, camPos.z + _forward.z * tFloor, 0, 1, 0, evolved ? 0xffe4a0 : def.color, 1.3);
+          const fx = camPos.x + _forward.x * tFloor;
+          const fz = camPos.z + _forward.z * tFloor;
+          const fy = sampleArenaGroundHeight(fx, fz, this.arena.platforms) + 0.048;
+          this.spawnWorldImpactMark(fx, fy, fz, 0, 1, 0, evolved ? 0xffe4a0 : def.color, 1.3);
         }
       }
       if (pillarHit) {
@@ -2050,7 +2481,9 @@ export class EldritchGameEngine {
           this.resolve,
           this.transmuteActive,
           this.inEyeGaze,
-        ) + pact.critBonus,
+        ) +
+          pact.critBonus +
+          this.stageAnomaly.critBonus,
       );
       for (const h of usedHits) {
         if (h.dist > worldDist + 0.5) continue;
@@ -2292,7 +2725,8 @@ export class EldritchGameEngine {
 
   private spawnFloorRing(x: number, z: number, colorHex: number, maxRadius: number, duration = 0.52) {
     const mesh = buildFloorRingVfxMesh(colorHex);
-    mesh.position.set(x, 0.14, z);
+    const groundY = sampleArenaGroundHeight(x, z, this.arena.platforms);
+    mesh.position.set(x, groundY + 0.14, z);
     this.scene.add(mesh);
     this.floorRings.push({ mesh, age: 0, duration, maxRadius });
   }
@@ -2321,14 +2755,14 @@ export class EldritchGameEngine {
       if (oldest) this.scene.remove(oldest.mesh);
     }
     const mesh = buildBlightPoolMesh();
-    mesh.position.set(x, 0, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms), z);
     this.scene.add(mesh);
     this.blightPools.push({ mesh, x, z, life: 6.5, maxLife: 6.5, tickTimer: 0.2 });
   }
 
   private spawnAshHazard(x: number, z: number) {
     const mesh = buildAshHazardMesh();
-    mesh.position.set(x, 0, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms), z);
     this.scene.add(mesh);
     this.ashHazards.push({ mesh, x, z, timer: 1.35, duration: 1.35 });
   }
@@ -2336,7 +2770,12 @@ export class EldritchGameEngine {
   private bellChargeGain(amount: number): number {
     const metaMult = 1 + (this.meta.upgrades?.bell || 0) * 0.1;
     const comboMult = 1 + Math.min(4, Math.max(0, this.combo - 1)) * 0.08;
-    return chargeBell(this.bell, amount * metaMult * comboMult, this.perks, this.resolve);
+    return chargeBell(
+      this.bell,
+      amount * metaMult * comboMult * this.stageAnomaly.bellGainMult,
+      this.perks,
+      this.resolve,
+    );
   }
 
   private spawnScorchDecal(x: number, z: number, scale = 1) {
@@ -2345,7 +2784,7 @@ export class EldritchGameEngine {
       if (oldest) this.scene.remove(oldest.mesh);
     }
     const mesh = buildScorchDecalMesh(this.textures);
-    mesh.position.set(x, 0.042, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms) + 0.042, z);
     mesh.scale.setScalar(scale);
     mesh.rotation.z = Math.random() * Math.PI * 2;
     this.scene.add(mesh);
@@ -2375,7 +2814,7 @@ export class EldritchGameEngine {
 
   private spawnEmberWave(x: number, z: number, damage: number, maxRadius = 19) {
     const mesh = buildEmberWaveMesh();
-    mesh.position.set(x, 0.36, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms) + 0.36, z);
     this.scene.add(mesh);
     this.emberWaves.push({ mesh, x, z, radius: 1.0, maxRadius, speed: 12.5, damage, hitPlayer: false });
   }
@@ -2386,7 +2825,7 @@ export class EldritchGameEngine {
       if (oldest) this.scene.remove(oldest.mesh);
     }
     const mesh = buildBurnZoneMesh();
-    mesh.position.set(x, 0, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms), z);
     this.scene.add(mesh);
     this.spawnScorchDecal(x, z, 1.3);
     this.burnZones.push({ mesh, x, z, life: 4.5, maxLife: 4.5, tickTimer: 0.1 });
@@ -2402,7 +2841,7 @@ export class EldritchGameEngine {
       }
     }
     const mesh = buildBloodSplatDecalMesh(this.textures);
-    mesh.position.set(x, 0.036, z);
+    mesh.position.set(x, sampleArenaGroundHeight(x, z, this.arena.platforms) + 0.036, z);
     mesh.scale.setScalar(scale);
     mesh.rotation.z = Math.random() * Math.PI * 2;
     this.scene.add(mesh);
@@ -2634,13 +3073,19 @@ export class EldritchGameEngine {
 
   private updatePlayerProjectiles(dt: number) {
     const metaCritBonus = (this.meta.upgrades?.crit || 0) * 0.03;
-    const critChance = computeCritChance(
-      CLASSES[this.selectedClass].baseCrit + metaCritBonus,
-      this.light / 100,
-      this.perks,
-      this.resolve,
-      this.transmuteActive,
-      this.inEyeGaze,
+    const pact = PACT_MAP[this.activePactId];
+    const critChance = Math.min(
+      1,
+      computeCritChance(
+        CLASSES[this.selectedClass].baseCrit + metaCritBonus,
+        this.light / 100,
+        this.perks,
+        this.resolve,
+        this.transmuteActive,
+        this.inEyeGaze,
+      ) +
+        pact.critBonus +
+        this.stageAnomaly.critBonus,
     );
 
     for (let i = this.playerProjectiles.length - 1; i >= 0; i--) {
@@ -2714,19 +3159,20 @@ export class EldritchGameEngine {
         }
       }
 
-      // Hit ground → explode / spawn BurnZone, Gravity Vortex, or basalt impact scar
-      if (proj.y <= 0.18 && !remove) {
+      // Hit ground or elevated deck → explode / spawn BurnZone, Gravity Vortex, or basalt impact scar
+      const projGroundY = sampleArenaGroundHeight(proj.x, proj.z, this.arena.platforms);
+      if (proj.y <= projGroundY + 0.18 && !remove) {
         if (proj.weaponId === 'kadzielnica') {
           this.spawnBurnZone(proj.x, proj.z);
           this.spawnFloorRing(proj.x, proj.z, 0xff8d2c, 3.3, 0.38);
-          this.emitParticles(proj.x, 0.35, proj.z, 14, 0xff8b30, 5.6);
+          this.emitParticles(proj.x, projGroundY + 0.35, proj.z, 14, 0xff8b30, 5.6);
           this.audio.playCenserShatter();
         } else if (proj.weaponId === 'gwiazda' && proj.isAlt) {
-          this.spawnVortex(proj.x, 1.35, proj.z, proj.damage * 0.45);
+          this.spawnVortex(proj.x, projGroundY + 1.35, proj.z, proj.damage * 0.45);
         } else {
-          this.emitParticles(proj.x, 0.25, proj.z, 4, 0x8a7865, 3.0);
-          this.spawnWorldImpactMark(proj.x, 0.048, proj.z, 0, 1, 0, WEAPONS[proj.weaponId].color, 0.92);
-          this.spawnArmorShards(proj.x, 0.2, proj.z, -proj.vx, -proj.vz, 1, 'obsidian', 0.55);
+          this.emitParticles(proj.x, projGroundY + 0.25, proj.z, 4, 0x8a7865, 3.0);
+          this.spawnWorldImpactMark(proj.x, projGroundY + 0.048, proj.z, 0, 1, 0, WEAPONS[proj.weaponId].color, 0.92);
+          this.spawnArmorShards(proj.x, projGroundY + 0.2, proj.z, -proj.vx, -proj.vz, 1, 'obsidian', 0.55);
         }
         remove = true;
       }
@@ -2823,6 +3269,34 @@ export class EldritchGameEngine {
             proj.pierceLeft -= 1;
             if (!proj.pierce && proj.pierceLeft <= 0) {
               this.spawnProjectileTrail(segPrevX, segPrevY, segPrevZ, proj.x, proj.y, proj.z, WEAPONS[proj.weaponId].color, 1.0, 0.16);
+              remove = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Hit destructible supply urns & relic chests
+      if (!remove) {
+        for (const urn of this.supplyUrns) {
+          if (urn.smashed) continue;
+          const dSq = (proj.x - urn.x) ** 2 + (proj.y - (urn.y + 0.65)) ** 2 + (proj.z - urn.z) ** 2;
+          if (dSq <= 0.9 * 0.9) {
+            this.smashSupplyUrn(urn);
+            if (!proj.pierce) {
+              remove = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!remove) {
+        for (const ch of this.relicChests) {
+          if (ch.opened) continue;
+          const dSq = (proj.x - ch.x) ** 2 + (proj.y - (ch.y + 0.7)) ** 2 + (proj.z - ch.z) ** 2;
+          if (dSq <= 1.25 * 1.25) {
+            this.openRelicChest(ch);
+            if (!proj.pierce) {
               remove = true;
               break;
             }
@@ -3125,11 +3599,25 @@ export class EldritchGameEngine {
       this.triggerLastBreathSuccess();
     }
 
+    if (enemy.prefix.id === 'wybuchowy') {
+      this.spawnFloorRing(enemy.x, enemy.z, 0xff7034, 4.8, 0.44);
+      this.emitParticles(enemy.x, enemy.y + 1.1, enemy.z, 22, 0xff7034, 8.6);
+      this.spawnDamagePopup(enemy.x, enemy.y + enemy.height + 0.4, enemy.z, 'EKSPLOZJA!', '#ff7034', true);
+      for (const other of this.enemies) {
+        if (other.id !== enemy.id && other.state !== 'dying' && Math.hypot(other.x - enemy.x, other.z - enemy.z) <= 4.5) {
+          this.damageEnemy(other, 38 + this.stage * 8, false, false, 0, 0, 'burn');
+        }
+      }
+      if (Math.hypot(this.px - enemy.x, this.pz - enemy.z) <= 4.2) {
+        this.hurtPlayer(16 * DIFFICULTIES[this.difficulty].dmgMult, 3, enemy.x, enemy.z);
+      }
+    }
+
     if (isMajor || Math.random() < 0.34) {
       const roll = Math.random();
       const kind = roll < 0.44 ? 'light' : roll < 0.78 ? 'hp' : 'sanity';
       const mesh = buildPickupMesh(kind);
-      mesh.position.set(enemy.x, 0, enemy.z);
+      mesh.position.set(enemy.x, sampleArenaGroundHeight(enemy.x, enemy.z, this.arena.platforms), enemy.z);
       this.scene.add(mesh);
       this.pickups.push({ mesh, kind, x: enemy.x, z: enemy.z, life: 14, phase: Math.random() * 6 });
     }
@@ -3250,13 +3738,21 @@ export class EldritchGameEngine {
   }
 
   private spawnEnemy(kind: EnemyKind, x: number, z: number) {
-    const startY = kind === 'cherub' ? 3.5 : 0;
+    const groundY = sampleArenaGroundHeight(x, z, this.arena.platforms);
+    const startY = groundY + (kind === 'cherub' ? 3.5 : 0);
     const pack = buildEnemyMesh(kind, this.textures);
+    const prefix = rollEnemyPrefix(this.stage, kind, this.stageAnomaly.prefixChanceBonus);
+    if (prefix.id !== 'none') {
+      pack.eyeMat.color.setHex(prefix.colorHex);
+      pack.bodyMat.emissive.setHex(prefix.colorHex);
+      pack.bodyMat.emissiveIntensity = 0.24;
+      pack.group.scale.multiplyScalar(prefix.id === 'pancerny' ? 1.12 : 1.04);
+    }
     pack.group.position.set(x, startY, z);
     this.scene.add(pack.group);
 
     const diff = DIFFICULTIES[this.difficulty];
-    const scale = (1 + (this.stage - 1) * 0.25) * diff.hpMult;
+    const scale = (1 + (this.stage - 1) * 0.25) * diff.hpMult * this.stageAnomaly.enemyHpMult * prefix.hpMult;
     const baseHp =
       kind === 'przeor'
         ? 1120
@@ -3403,7 +3899,7 @@ export class EldritchGameEngine {
       trailHistory = [];
       for (let s = 0; s < 7; s++) {
         const seg = buildCentipedeSegmentMesh(s);
-        seg.position.set(x, 0.95, z - (s + 1) * 1.15);
+        seg.position.set(x, groundY + 0.95, z - (s + 1) * 1.15);
         this.scene.add(seg);
         segments.push(seg);
       }
@@ -3425,11 +3921,11 @@ export class EldritchGameEngine {
       maxHp: Math.round(baseHp * scale),
       radius,
       height,
-      speed,
-      damage: Math.round(baseDmg * diff.dmgMult),
+      speed: speed * this.stageAnomaly.enemySpeedMult * prefix.speedMult,
+      damage: Math.round(baseDmg * diff.dmgMult * prefix.dmgMult),
       state: 'approach',
       stateTimer: 0,
-      attackCooldown: (0.45 + Math.random() * 0.6) * diff.aggressionMult,
+      attackCooldown: (0.45 + Math.random() * 0.6) * diff.aggressionMult * prefix.cooldownMult,
       specialCooldown: 3.2 + Math.random() * 2.0,
       bossPhase: 1,
       buffed: false,
@@ -3445,6 +3941,7 @@ export class EldritchGameEngine {
       trailHistory,
       attackHitDone: false,
       isRecoveryVulnerable: false,
+      prefix,
     });
   }
 
@@ -3468,7 +3965,12 @@ export class EldritchGameEngine {
     const mods = sumPerkModifiers(this.perks);
     const bloodlustSpeed = this.combo >= 5 ? 1.1 : 1;
     const moveSpeed =
-      CLASSES[this.selectedClass].speed * mods.speedMult * this.resolve.speedMult * (this.transmuteActive ? 1.18 : 1) * bloodlustSpeed;
+      CLASSES[this.selectedClass].speed *
+      mods.speedMult *
+      this.resolve.speedMult *
+      (this.transmuteActive ? 1.18 : 1) *
+      bloodlustSpeed *
+      this.stageAnomaly.playerSpeedMult;
 
     let inX = 0;
     let inZ = 0;
@@ -3476,12 +3978,14 @@ export class EldritchGameEngine {
     if (this.keys.has('KeyS')) inZ -= 1;
     if (this.keys.has('KeyD')) inX += 1;
     if (this.keys.has('KeyA')) inX -= 1;
+    inX += this.touchMoveX;
+    inZ += this.touchMoveZ;
 
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
     const len = Math.hypot(inX, inZ);
-    if (len > 0) {
+    if (len > 1) {
       inX /= len;
       inZ /= len;
     }
@@ -3553,13 +4057,12 @@ export class EldritchGameEngine {
       this.audio.playJump();
     }
 
+    const prevPx = this.px;
+    const prevPy = this.py;
+    const prevPz = this.pz;
+
     this.pvy -= 24 * dt;
     this.py += this.pvy * dt;
-    if (this.py <= 0) {
-      this.py = 0;
-      this.pvy = 0;
-      this.grounded = true;
-    }
 
     this.px += this.pvx * dt;
     this.pz += this.pvz * dt;
@@ -3587,10 +4090,58 @@ export class EldritchGameEngine {
       this.px = (this.px / distFromCenter) * maxR;
       this.pz = (this.pz / distFromCenter) * maxR;
     }
+
+    let groundY = sampleArenaGroundHeight(this.px, this.pz, this.arena.platforms);
+    if (groundY - prevPy > 0.72 && this.py < groundY - 0.55) {
+      this.px = prevPx;
+      this.pz = prevPz;
+      this.pvx *= 0.25;
+      this.pvz *= 0.25;
+      groundY = sampleArenaGroundHeight(this.px, this.pz, this.arena.platforms);
+    }
+
+    if (this.py <= groundY + 0.02 && (this.pvy <= 0.5 || groundY - prevPy <= 0.72)) {
+      this.py = groundY;
+      this.pvy = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
+
+    this.jumpPadCooldown = Math.max(0, this.jumpPadCooldown - dt);
+    if (this.jumpPadCooldown <= 0) {
+      for (const pad of this.arena.jumpPads) {
+        if (Math.hypot(this.px - pad.x, this.pz - pad.z) <= pad.radius && this.py <= 0.8) {
+          this.pvy = pad.boostY;
+          this.py = Math.max(this.py, 0.25);
+          this.grounded = false;
+          this.jumpPadCooldown = 0.65;
+          this.fovKick = 6.5;
+          this.audio.playJump();
+          this.spawnFloorRing(pad.x, pad.z, 0x5da8a3, 4.4, 0.42);
+          this.emitParticles(pad.x, 0.6, pad.z, 14, 0x5da8a3, 7.2);
+          break;
+        }
+      }
+    }
+
+    let insideZone = false;
+    for (const cz of this.consecrationZones) {
+      if (Math.hypot(this.px - cz.x, this.pz - cz.z) <= 4.7) {
+        insideZone = true;
+        break;
+      }
+    }
+    this.inConsecration = insideZone;
+    if (this.inConsecration) {
+      this.sanity = Math.min(this.maxSanity, this.sanity + 2.5 * dt);
+      this.light = Math.min(100, this.light + 2.5 * dt);
+    }
+
     if (this.py < -6) {
       this.px = 0;
       this.py = 0.5;
-      this.pz = 10;
+      this.pz = 19.5;
       this.pvy = 0;
     }
 
@@ -3601,7 +4152,7 @@ export class EldritchGameEngine {
     this.altCooldown = Math.max(0, this.altCooldown - dt * cdRate);
     this.specialCooldown = Math.max(0, this.specialCooldown - dt * cdRate);
     this.riposteTimer = Math.max(0, this.riposteTimer - dt);
-    if (this.mouseFireHeld) this.tryFire(false);
+    if (this.mouseFireHeld || this.keyFireHeld || this.touchFireHeld) this.tryFire(false);
 
     this.inEyeBeam = this.eyeActive && Math.hypot(this.px, this.pz) <= EYE_BEAM_RADIUS;
     this.inEyeGaze = this.eyeGazeActive && Math.hypot(this.px - this.eyeGazeX, this.pz - this.eyeGazeZ) <= EYE_GAZE_RADIUS;
@@ -3713,7 +4264,8 @@ export class EldritchGameEngine {
           const seg = e.segments[s];
           const histIdx = Math.min(e.trailHistory.length - 1, (s + 1) * 7);
           const p = e.trailHistory[histIdx];
-          seg.position.set(p.x, 0.85 + Math.sin(this.simTime * 8 + s * 0.8) * 0.18, p.z);
+          const segGround = sampleArenaGroundHeight(p.x, p.z, this.arena.platforms);
+          seg.position.set(p.x, segGround + 0.85 + Math.sin(this.simTime * 8 + s * 0.8) * 0.18, p.z);
           const mat = seg.material as THREE.MeshStandardMaterial;
           if (e.state === 'windup') {
             const pulse = Math.sin(this.simTime * 20 - s * 0.85) > 0.2 ? 1.1 : 0.35;
@@ -3738,6 +4290,9 @@ export class EldritchGameEngine {
       } else if (e.statuses.burn > 0) {
         e.bodyMat.emissive.setHex(0xc84a18);
         e.bodyMat.emissiveIntensity = 0.65;
+      } else if (e.prefix.id !== 'none') {
+        e.bodyMat.emissive.setHex(e.prefix.colorHex);
+        e.bodyMat.emissiveIntensity = 0.28;
       } else {
         const isBig = e.kind === 'przeor' || e.kind === 'miniboss';
         e.bodyMat.emissive.setHex(
@@ -3769,7 +4324,7 @@ export class EldritchGameEngine {
       if (e.kind === 'dzwonnik' && dist < 12) enemySanityAura += 1.8;
       if ((e.kind === 'przeor' || e.kind === 'miniboss') && dist < 18) enemySanityAura += 1.4;
 
-      e.attackCooldown = Math.max(0, e.attackCooldown - dt / diff.aggressionMult);
+      e.attackCooldown = Math.max(0, e.attackCooldown - dt / (diff.aggressionMult * e.prefix.cooldownMult));
       e.specialCooldown = Math.max(0, e.specialCooldown - dt);
       const speedMult = (e.statuses.stagger > 0 ? 0.22 : 1) * (e.buffed ? 1.22 : 1);
 
@@ -3777,9 +4332,28 @@ export class EldritchGameEngine {
         e.telegraphRing.visible = false;
         e.group.lookAt(this.px, e.y, this.pz);
 
+        if (
+          e.prefix.id === 'widmowy' &&
+          e.specialCooldown <= 0 &&
+          e.kind !== 'upior' &&
+          e.kind !== 'zjawa' &&
+          e.kind !== 'przeor' &&
+          e.kind !== 'miniboss' &&
+          dist > 5.5 &&
+          dist < 19
+        ) {
+          e.specialCooldown = 5.4;
+          this.emitParticles(e.x, e.y + 1.4, e.z, 10, 0x9c5ce6, 5.2);
+          const side = Math.random() < 0.5 ? -1 : 1;
+          e.x = THREE.MathUtils.clamp(e.x + -dirZ * side * 4.2 + dirX * 2.1, -(ARENA_RADIUS - 3), ARENA_RADIUS - 3);
+          e.z = THREE.MathUtils.clamp(e.z + dirX * side * 4.2 + dirZ * 2.1, -(ARENA_RADIUS - 3), ARENA_RADIUS - 3);
+          this.emitParticles(e.x, e.y + 1.4, e.z, 10, 0x9c5ce6, 5.2);
+        }
+
         if (e.kind === 'kultysta') {
-          e.vx = THREE.MathUtils.damp(e.vx, dirX * e.speed * speedMult, 7, dt);
-          e.vz = THREE.MathUtils.damp(e.vz, dirZ * e.speed * speedMult, 7, dt);
+          const weave = Math.sin(this.simTime * 4.5 + e.id) * 0.45;
+          e.vx = THREE.MathUtils.damp(e.vx, (dirX - dirZ * weave) * e.speed * speedMult, 7, dt);
+          e.vz = THREE.MathUtils.damp(e.vz, (dirZ + dirX * weave) * e.speed * speedMult, 7, dt);
           if (dist < 4.8 && e.attackCooldown <= 0 && this.activeTokenCount() < MAX_ATTACK_TOKENS) {
             e.hasToken = true;
             e.state = 'windup';
@@ -3792,7 +4366,6 @@ export class EldritchGameEngine {
           const radial = dist < 8 ? -0.55 : dist > 15 ? 0.75 : 0;
           e.vx = THREE.MathUtils.damp(e.vx, (dirX * radial + tanX * 0.95) * e.speed * speedMult, 6, dt);
           e.vz = THREE.MathUtils.damp(e.vz, (dirZ * radial + tanZ * 0.95) * e.speed * speedMult, 6, dt);
-          // Blink/teleport flank behind or beside player
           if (e.specialCooldown <= 0) {
             e.specialCooldown = 4.6 + Math.random() * 1.8;
             this.emitParticles(e.x, 1.8, e.z, 12, 0x8ef5f0, 5.5);
@@ -3843,7 +4416,14 @@ export class EldritchGameEngine {
           const tanZ = dirX * e.strafeDir;
           e.vx = THREE.MathUtils.damp(e.vx, (dirX * radial + tanX * 0.78) * e.speed * speedMult, 5, dt);
           e.vz = THREE.MathUtils.damp(e.vz, (dirZ * radial + tanZ * 0.78) * e.speed * speedMult, 5, dt);
-          if (dist < 23 && e.attackCooldown <= 0 && this.activeTokenCount() < MAX_ATTACK_TOKENS) {
+          if (dist < 5.2 && e.specialCooldown <= 0) {
+            e.specialCooldown = 5.5;
+            this.emitParticles(e.x, e.y + 1.5, e.z, 10, 0xba78ff, 5.2);
+            e.x = THREE.MathUtils.clamp(e.x - dirX * 5.2, -(ARENA_RADIUS - 3), ARENA_RADIUS - 3);
+            e.z = THREE.MathUtils.clamp(e.z - dirZ * 5.2, -(ARENA_RADIUS - 3), ARENA_RADIUS - 3);
+            this.emitParticles(e.x, e.y + 1.5, e.z, 10, 0xba78ff, 5.2);
+          }
+          if (dist < 24 && e.attackCooldown <= 0 && this.activeTokenCount() < MAX_ATTACK_TOKENS) {
             e.hasToken = true;
             e.state = 'windup';
             e.stateTimer = 0.46;
@@ -3851,8 +4431,13 @@ export class EldritchGameEngine {
             this.audio.playTelegraph('chant');
           }
         } else if (e.kind === 'rzeznik') {
-          e.vx = THREE.MathUtils.damp(e.vx, dirX * e.speed * speedMult, 6, dt);
-          e.vz = THREE.MathUtils.damp(e.vz, dirZ * e.speed * speedMult, 6, dt);
+          const frenzyMult = e.hp < e.maxHp * 0.5 ? 1.28 : 1;
+          e.vx = THREE.MathUtils.damp(e.vx, dirX * e.speed * speedMult * frenzyMult, 6, dt);
+          e.vz = THREE.MathUtils.damp(e.vz, dirZ * e.speed * speedMult * frenzyMult, 6, dt);
+          if (dist > 10.5 && dist < 24 && e.specialCooldown <= 0) {
+            e.specialCooldown = 4.6;
+            this.spawnEnemyProjectile(e.x, e.y + 1.8, e.z, dirX, 0, dirZ, 19, e.damage * 0.8, 4, 0xff5938);
+          }
           if (dist < 16 && e.attackCooldown <= 0 && this.activeTokenCount() < MAX_ATTACK_TOKENS) {
             e.hasToken = true;
             e.state = 'windup';
@@ -4028,10 +4613,18 @@ export class EldritchGameEngine {
             if (dist < 3.8) this.hurtPlayer(e.damage, 6, e.x, e.z);
           } else if (e.kind === 'monolit') {
             e.stateTimer = 0.4;
-            const baseA = this.simTime;
-            for (let k = 0; k < 6; k++) {
-              const a = baseA + (k / 6) * Math.PI * 2;
-              this.spawnEnemyProjectile(e.x, e.y + 2.0, e.z, Math.cos(a), 0, Math.sin(a), 14, e.damage, 5, 0xc47cff);
+            if (Math.floor(this.simTime) % 2 === 0) {
+              const baseA = this.simTime;
+              for (let k = 0; k < 6; k++) {
+                const a = baseA + (k / 6) * Math.PI * 2;
+                this.spawnEnemyProjectile(e.x, e.y + 2.0, e.z, Math.cos(a), 0, Math.sin(a), 14, e.damage, 5, 0xc47cff);
+              }
+            } else {
+              for (const angOff of [-0.18, 0, 0.18]) {
+                const ca = Math.cos(angOff);
+                const sa = Math.sin(angOff);
+                this.spawnEnemyProjectile(e.x, e.y + 2.2, e.z, dirX * ca - dirZ * sa, 0, dirX * sa + dirZ * ca, 18, e.damage * 0.85, 6, 0xc47cff);
+              }
             }
           } else if (e.kind === 'upior') {
             e.stateTimer = 0.2;
@@ -4045,19 +4638,37 @@ export class EldritchGameEngine {
             this.spawnEnemyProjectile(e.x, e.y + 2.2, e.z, dirX, 0, dirZ, 15, e.damage, 7, 0x79e696);
           } else if (e.kind === 'straznik') {
             e.stateTimer = 0.28;
-            for (const angOff of [-0.24, 0, 0.24]) {
-              const ca = Math.cos(angOff);
-              const sa = Math.sin(angOff);
-              this.spawnEnemyProjectile(e.x, e.y + 1.8, e.z, dirX * ca - dirZ * sa, 0, dirX * sa + dirZ * ca, 16, e.damage * 0.7, 4, 0xff9d38);
+            if (dist < 5.0) {
+              this.spawnFloorRing(e.x, e.z, 0xffd27a, 4.8, 0.36);
+              this.hurtPlayer(e.damage * 1.1, 4, e.x, e.z);
+              this.pvx += dirX * 14;
+              this.pvz += dirZ * 14;
+            } else {
+              for (const angOff of [-0.24, 0, 0.24]) {
+                const ca = Math.cos(angOff);
+                const sa = Math.sin(angOff);
+                this.spawnEnemyProjectile(e.x, e.y + 1.8, e.z, dirX * ca - dirZ * sa, 0, dirX * sa + dirZ * ca, 16, e.damage * 0.7, 4, 0xff9d38);
+              }
             }
-            if (dist < 3.9) this.hurtPlayer(e.damage, 3, e.x, e.z);
           } else if (e.kind === 'akolita') {
             e.stateTimer = 0.25;
-            const spread = this.stage >= 2 ? [-0.14, 0.14] : [0];
+            const burstMode = e.id % 2 === 0;
+            const spread = burstMode ? [-0.22, 0, 0.22] : [-0.1, 0.1];
             for (const angOff of spread) {
               const ca = Math.cos(angOff);
               const sa = Math.sin(angOff);
-              this.spawnEnemyProjectile(e.x, e.y + 2.45, e.z, dirX * ca - dirZ * sa, 0, dirX * sa + dirZ * ca, 18, e.damage * (spread.length > 1 ? 0.8 : 1), 8, 0xba78ff);
+              this.spawnEnemyProjectile(
+                e.x,
+                e.y + 2.45,
+                e.z,
+                dirX * ca - dirZ * sa,
+                0,
+                dirX * sa + dirZ * ca,
+                burstMode ? 16 : 21,
+                e.damage * (spread.length > 2 ? 0.65 : 0.8),
+                8,
+                0xba78ff,
+              );
             }
           } else if (e.kind === 'pijawka') {
             e.stateTimer = 0.22;
@@ -4096,6 +4707,9 @@ export class EldritchGameEngine {
             e.isRecoveryVulnerable = true;
             this.spawnFloorRing(e.x, e.z, 0xff6230, 7.6, 0.58);
             this.trauma = Math.min(1, this.trauma + 0.42);
+            for (let k = 1; k <= 3; k++) {
+              this.spawnAshHazard(e.x + dirX * k * 4.2, e.z + dirZ * k * 4.2);
+            }
             if (!e.attackHitDone && dist < 6.8) {
               e.attackHitDone = true;
               this.hurtPlayer(e.damage, 6, e.x, e.z);
@@ -4205,6 +4819,9 @@ export class EldritchGameEngine {
         e.x = (e.x / dCenter) * (ARENA_RADIUS - 1.6);
         e.z = (e.z / dCenter) * (ARENA_RADIUS - 1.6);
       }
+
+      const targetEY = sampleArenaGroundHeight(e.x, e.z, this.arena.platforms) + (e.kind === 'cherub' ? 3.2 : 0);
+      e.y = THREE.MathUtils.damp(e.y, targetEY, 8, dt);
 
       const bob =
         e.kind === 'akolita' || e.kind === 'upior' || e.kind === 'pijawka' || e.kind === 'cherub' || e.kind === 'monolit'
@@ -4374,6 +4991,11 @@ export class EldritchGameEngine {
     document.exitPointerLock?.();
     this.keys.clear();
     this.mouseFireHeld = false;
+    this.keyFireHeld = false;
+    this.touchFireHeld = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchLookId = null;
     this.setPhase('gameover');
 
     const boss = this.enemies.find((e) => e.kind === 'przeor');
@@ -4452,6 +5074,12 @@ export class EldritchGameEngine {
     for (const l of this.arena.brazierLights) {
       const base = l.userData.baseIntensity as number;
       l.intensity = base * (0.6 + 0.4 * lightRatio) + Math.sin(this.simTime * 7.2 + (l.userData.phase as number)) * 2.5;
+    }
+    for (let i = 0; i < this.arena.jumpPadRings.length; i++) {
+      const jr = this.arena.jumpPadRings[i];
+      jr.rotation.z += dt * 1.4;
+      const pulse = 1 + Math.sin(this.simTime * 4.2 + i * 1.3) * 0.12;
+      jr.scale.setScalar(pulse);
     }
     for (const t of this.arena.tendrils) {
       t.rotation.z = Math.sin(this.simTime * 0.7 + (t.userData.phase as number)) * 0.08;
@@ -4559,8 +5187,42 @@ export class EldritchGameEngine {
       }
     }
 
+    // Dynamic orbiting eclipse directional light & sanity-reactive chiaroscuro atmospheric fog
+    const sunDrift = Math.sin(this.simTime * 0.09) * 0.38;
+    this.keyLight.position.set(16 * Math.cos(sunDrift) - 10 * Math.sin(sunDrift), 25 + Math.cos(this.simTime * 0.14) * 2.5, 18 * Math.cos(sunDrift) + 6 * Math.sin(sunDrift));
+    this.keyLight.color.setRGB(
+      THREE.MathUtils.lerp(1.0, 0.78, madness * 0.5),
+      THREE.MathUtils.lerp(0.65, 0.34, madness * 0.65),
+      THREE.MathUtils.lerp(0.38, 0.85, madness * 0.65),
+    );
+    this.keyLight.intensity = 1.45 * (0.68 + 0.35 * lightRatio) * (1 - madness * 0.22);
+
+    this.hemiLight.color.setRGB(
+      THREE.MathUtils.lerp(0.43, 0.36, madness),
+      THREE.MathUtils.lerp(0.5, 0.18, madness),
+      THREE.MathUtils.lerp(0.63, 0.58, madness),
+    );
+    this.hemiLight.intensity = 0.78 * (0.65 + 0.35 * lightRatio);
+
+    const fogParams = computeAtmosphericFogParams(lightRatio, madness);
     const fog = this.scene.fog as THREE.FogExp2;
-    fog.density = 0.012 + (1 - lightRatio) * 0.008 + madness * 0.004;
+    fog.density = fogParams.density;
+    fog.color.setRGB(fogParams.fogRgb[0], fogParams.fogRgb[1], fogParams.fogRgb[2]);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(fog.color).multiplyScalar(0.72);
+    }
+
+    const atm = this.arena.atmosphereUniforms;
+    atm.uAtmTime.value = this.simTime;
+    atm.uAtmMadness.value = madness;
+    atm.uAtmLight.value = lightRatio;
+    atm.uAtmKeyLightDir.value.copy(this.keyLight.position).normalize();
+    atm.uAtmPlayerPos.value.set(this.px, this.py + 1.2, this.pz);
+    atm.uAtmFogColor.value.copy(fog.color);
+    atm.uAtmShadowContrast.value = fogParams.volumetricShadowContrast;
+    atm.uAtmMistOpacity.value = fogParams.mistOpacity;
+    atm.uAtmShaftIntensity.value = fogParams.shaftIntensity;
+
     this.audio.updateAmbience(madness, this.enemies.length > 0 ? 1 : 0);
   }
 
@@ -4700,11 +5362,12 @@ export class EldritchGameEngine {
         p.prevZ = p.z;
         p.trailAccum = 0;
       }
-      if (p.isMortar && p.y <= 0.25) {
+      const epGroundY = sampleArenaGroundHeight(p.x, p.z, this.arena.platforms);
+      if (p.isMortar && p.y <= epGroundY + 0.25) {
         this.spawnBlightPool(p.x, p.z);
         this.spawnFloorRing(p.x, p.z, 0x56d86e, 3.6, 0.45);
         this.spawnScorchDecal(p.x, p.z, 1.15);
-        this.emitParticles(p.x, 0.4, p.z, 14, 0x56d86e, 6.2);
+        this.emitParticles(p.x, epGroundY + 0.4, p.z, 14, 0x56d86e, 6.2);
         if (Math.hypot(p.x - this.px, p.z - this.pz) < 3.0) {
           this.hurtPlayer(p.damage * 0.75, p.sanityDamage, p.x, p.z);
         }
@@ -4774,7 +5437,8 @@ export class EldritchGameEngine {
       });
       if (bp.tickTimer <= 0) {
         bp.tickTimer = 0.65;
-        if (Math.hypot(this.px - bp.x, this.pz - bp.z) <= 3.1 && this.py < 0.8) {
+        const bpGround = sampleArenaGroundHeight(bp.x, bp.z, this.arena.platforms);
+        if (Math.hypot(this.px - bp.x, this.pz - bp.z) <= 3.1 && Math.abs(this.py - bpGround) < 0.85) {
           this.hurtPlayer(7, 4, bp.x, bp.z);
         }
       }
@@ -4794,7 +5458,7 @@ export class EldritchGameEngine {
         const count = this.stage >= 4 ? 4 : 3;
         for (let k = 0; k < count; k++) {
           const ang = Math.random() * Math.PI * 2;
-          const dist = Math.random() * 14;
+          const dist = Math.random() * (ARENA_RADIUS - 6);
           const hx = k === 0 ? this.px + (Math.random() - 0.5) * 3 : Math.cos(ang) * dist;
           const hz = k === 0 ? this.pz + (Math.random() - 0.5) * 3 : Math.sin(ang) * dist;
           this.spawnAshHazard(hx, hz);
@@ -4809,10 +5473,11 @@ export class EldritchGameEngine {
       const inner = hz.mesh.children[1] as THREE.Mesh;
       if (inner) inner.scale.setScalar(1 + t * 26);
       if (hz.timer <= 0) {
-        this.emitParticles(hz.x, 0.8, hz.z, 20, 0xff7034, 9.2);
+        const hzGround = sampleArenaGroundHeight(hz.x, hz.z, this.arena.platforms);
+        this.emitParticles(hz.x, hzGround + 0.8, hz.z, 20, 0xff7034, 9.2);
         this.spawnFloorRing(hz.x, hz.z, 0xff7034, 3.8, 0.42);
         this.trauma = Math.min(1, this.trauma + 0.25);
-        if (Math.hypot(this.px - hz.x, this.pz - hz.z) <= 2.9 && this.py < 1.5) {
+        if (Math.hypot(this.px - hz.x, this.pz - hz.z) <= 2.9 && Math.abs(this.py - hzGround) < 1.6) {
           this.hurtPlayer(16 * DIFFICULTIES[this.difficulty].dmgMult, 4, hz.x, hz.z);
         }
         for (const e of this.enemies) {
@@ -4869,7 +5534,7 @@ export class EldritchGameEngine {
       w.mesh.scale.setScalar(w.radius);
       const t = w.radius / w.maxRadius;
       (w.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - t) * 0.9);
-      if (!w.hitPlayer && this.py < 1.1) {
+      if (!w.hitPlayer && Math.abs(this.py - sampleArenaGroundHeight(w.x, w.z, this.arena.platforms)) < 1.15) {
         const dp = Math.hypot(this.px - w.x, this.pz - w.z);
         if (Math.abs(dp - w.radius) < 1.05) {
           w.hitPlayer = true;
@@ -4947,7 +5612,7 @@ export class EldritchGameEngine {
       bd.z += bd.vz * dt;
       bd.mesh.position.set(bd.x, bd.y, bd.z);
       bd.mesh.lookAt(bd.x + bd.vx, bd.y + bd.vy, bd.z + bd.vz);
-      if (bd.y <= 0.06) {
+      if (bd.y <= sampleArenaGroundHeight(bd.x, bd.z, this.arena.platforms) + 0.06) {
         if (bd.canSplat && Math.hypot(bd.x, bd.z) < ARENA_RADIUS + 1.5) {
           this.spawnFloorBloodSplat(bd.x, bd.z, bd.splatScale);
         }
@@ -4981,8 +5646,9 @@ export class EldritchGameEngine {
       sh.x += sh.vx * dt;
       sh.y += sh.vy * dt;
       sh.z += sh.vz * dt;
-      if (sh.y <= 0.08) {
-        sh.y = 0.08;
+      const shGroundY = sampleArenaGroundHeight(sh.x, sh.z, this.arena.platforms);
+      if (sh.y <= shGroundY + 0.08) {
+        sh.y = shGroundY + 0.08;
         if (Math.abs(sh.vy) > 1.8 && sh.bounces < 2) {
           sh.vy = -sh.vy * 0.42;
           sh.vx *= 0.68;
@@ -5069,7 +5735,8 @@ export class EldritchGameEngine {
         k.mesh.position.x = k.x;
         k.mesh.position.z = k.z;
       }
-      k.mesh.position.y = Math.sin(this.simTime * 3.2 + k.phase) * 0.16;
+      const kGroundY = sampleArenaGroundHeight(k.x, k.z, this.arena.platforms);
+      k.mesh.position.y = kGroundY + Math.sin(this.simTime * 3.2 + k.phase) * 0.16;
       if (dist < 2.2) {
         if (k.kind === 'hp') this.hp = Math.min(this.maxHp, this.hp + 22);
         if (k.kind === 'light') this.light = Math.min(100, this.light + 30);
@@ -5083,6 +5750,69 @@ export class EldritchGameEngine {
         this.scene.remove(k.mesh);
         this.pickups.splice(i, 1);
       }
+    }
+
+    // Break supply urns on touch
+    for (const urn of this.supplyUrns) {
+      if (urn.smashed) continue;
+      if (Math.hypot(this.px - urn.x, this.pz - urn.z) < 1.8 && Math.abs(this.py - urn.y) < 1.8) {
+        this.smashSupplyUrn(urn);
+      }
+    }
+
+    // Tick Consecration Zones
+    for (let i = this.consecrationZones.length - 1; i >= 0; i--) {
+      const cz = this.consecrationZones[i];
+      cz.life -= dt;
+      cz.ring.rotation.z += dt * 1.1;
+      if (cz.life <= 0) {
+        this.disposeObject3D(cz.group);
+        this.consecrationZones.splice(i, 1);
+      }
+    }
+
+    // Tick Relic Chests
+    for (let i = this.relicChests.length - 1; i >= 0; i--) {
+      const ch = this.relicChests[i];
+      if (ch.opened) {
+        this.relicChests.splice(i, 1);
+        continue;
+      }
+      ch.life -= dt;
+      ch.crystal.rotation.y += dt * 2.2;
+      ch.crystal.position.y = 1.2 + Math.sin(this.simTime * 3.1 + ch.id) * 0.12;
+      if (ch.life <= 0) {
+        this.disposeObject3D(ch.group);
+        this.relicChests.splice(i, 1);
+      }
+    }
+
+    // Tick Void Rifts (erupt into 2 enemies + pickup + XP ring)
+    for (let i = this.voidRifts.length - 1; i >= 0; i--) {
+      const vr = this.voidRifts[i];
+      vr.timer -= dt;
+      vr.core.rotation.y += dt * 4.5;
+      vr.core.scale.setScalar(0.85 + Math.sin(this.simTime * 15) * 0.25);
+      if (vr.timer <= 0) {
+        this.spawnFloorRing(vr.x, vr.z, 0x9c5ce6, 6.4, 0.52);
+        this.emitParticles(vr.x, vr.y + 1.4, vr.z, 22, 0x9c5ce6, 7.6);
+        this.spawnEnemy(pickWaveEnemyKind(this.stage), vr.x - 1.5, vr.z);
+        this.spawnEnemy(pickWaveEnemyKind(this.stage), vr.x + 1.5, vr.z);
+        const pMesh = buildPickupMesh('light');
+        pMesh.position.set(vr.x, vr.y, vr.z);
+        this.scene.add(pMesh);
+        this.pickups.push({ mesh: pMesh, kind: 'light', x: vr.x, z: vr.z, life: 16, phase: Math.random() * 6 });
+        this.disposeObject3D(vr.group);
+        this.voidRifts.splice(i, 1);
+      }
+    }
+
+    // Dynamic Map Random Events (Consecration zones, Relic chests, Void rifts, Storms)
+    this.mapEventTimer -= dt;
+    if (this.mapEventTimer <= 0) {
+      const fastFactor = this.stageAnomaly.id === 'burza_pustki' || this.stageAnomaly.id === 'laska_popiolu' ? 0.72 : 1;
+      this.mapEventTimer = (11 + Math.random() * 4.5) * fastFactor;
+      this.spawnMapRandomEvent();
     }
 
     if (this.eyeActive) {
@@ -5122,22 +5852,7 @@ export class EldritchGameEngine {
       const ang = Math.random() * Math.PI * 2;
       const sx = Math.cos(ang) * (ARENA_RADIUS - 5);
       const sz = Math.sin(ang) * (ARENA_RADIUS - 5);
-      const roll = Math.random();
-      let kind: EnemyKind = 'kultysta';
-      if (this.stage >= 4 && roll > 0.91) kind = 'herold';
-      else if (this.stage >= 3 && roll > 0.85) kind = 'monolit';
-      else if (this.stage >= 3 && roll > 0.78) kind = 'gigant';
-      else if (this.stage >= 3 && roll > 0.71) kind = 'kat';
-      else if (this.stage >= 3 && roll > 0.64) kind = 'straznik';
-      else if (this.stage >= 2 && roll > 0.56) kind = 'ropucha';
-      else if (this.stage >= 2 && roll > 0.49) kind = 'zjawa';
-      else if (this.stage >= 2 && roll > 0.42) kind = 'stonoga';
-      else if (this.stage >= 2 && roll > 0.35) kind = 'dzwonnik';
-      else if (this.stage >= 2 && roll > 0.28) kind = 'upior';
-      else if (this.stage >= 2 && roll > 0.21) kind = 'rzeznik';
-      else if (roll > 0.15) kind = 'cherub';
-      else if (roll > 0.1) kind = 'pijawka';
-      else if (roll > 0.05) kind = 'akolita';
+      const kind = pickWaveEnemyKind(this.stage);
       this.spawnEnemy(kind, sx, sz);
     }
 
@@ -5174,6 +5889,10 @@ export class EldritchGameEngine {
     }
     for (const k of this.pickups) radarEntities.push({ x: k.x, z: k.z, kind: 'pickup' });
     for (const hz of this.ashHazards) radarEntities.push({ x: hz.x, z: hz.z, kind: 'hazard' });
+    for (const jp of this.arena.jumpPads) radarEntities.push({ x: jp.x, z: jp.z, kind: 'jumppad' });
+    for (const ch of this.relicChests) if (!ch.opened) radarEntities.push({ x: ch.x, z: ch.z, kind: 'chest' });
+    for (const cz of this.consecrationZones) radarEntities.push({ x: cz.x, z: cz.z, kind: 'consecration' });
+    for (const vr of this.voidRifts) radarEntities.push({ x: vr.x, z: vr.z, kind: 'rift' });
     if (this.eyeActive) radarEntities.push({ x: 0, z: 0, kind: 'eye' });
 
     const ENEMY_LABEL: Record<EnemyKind, string> = {
@@ -5212,17 +5931,19 @@ export class EldritchGameEngine {
         if (e.statuses.burn > 0) statuses.push('burn');
         if (e.statuses.bleed > 0) statuses.push('bleed');
         if (e.statuses.stagger > 0) statuses.push('stagger');
+        const label = e.prefix.id !== 'none' ? `${e.prefix.label} ${ENEMY_LABEL[e.kind]}` : ENEMY_LABEL[e.kind];
         worldBars.push({
           id: e.id,
           x: sx,
           y: sy,
           hpPct: Math.max(0, Math.min(100, (e.hp / Math.max(1, e.maxHp)) * 100)),
-          name: ENEMY_LABEL[e.kind],
+          name: label,
           isBoss: false,
           statuses,
           telegraphing: e.state === 'windup',
           shielded: e.kind === 'straznik' && !e.shieldBroken && e.statuses.stagger <= 0,
           buffed: e.buffed,
+          prefixAccent: e.prefix.id !== 'none' ? e.prefix.accent : undefined,
         });
       }
     }
@@ -5361,6 +6082,8 @@ export class EldritchGameEngine {
           ? 0
           : Math.max(0, Math.min(1, 1 - this.altCooldown / Math.max(0.01, WEAPONS[this.activeWeapon].altCooldown))),
       weaponHeat: this.weaponHeat,
+      stageAnomaly: this.stageAnomaly,
+      inConsecration: this.inConsecration,
       meta: this.meta,
     });
   }
@@ -5413,6 +6136,8 @@ export class EldritchGameEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('resize', this.onWindowResize);
+    window.visualViewport?.removeEventListener('resize', this.onWindowResize);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
@@ -5421,7 +6146,8 @@ export class EldritchGameEngine {
     this.renderer.domElement.removeEventListener('touchstart', this.onTouchStart);
     this.renderer.domElement.removeEventListener('touchmove', this.onTouchMove);
     this.renderer.domElement.removeEventListener('touchend', this.onTouchEnd);
-    this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.renderer.domElement.removeEventListener('touchcancel', this.onTouchEnd);
+    window.removeEventListener('wheel', this.onWheel);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.clearDynamicEntities();
     this.arena.dispose();

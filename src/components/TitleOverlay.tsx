@@ -43,7 +43,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       />
 
       {/* Top safe margin: Księga Popiołów meta progress, Ołtarz button & record */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-2.5 sm:pt-4">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 pt-2.5 sm:pt-4 [@media(max-height:480px)]:pt-1.5">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 pointer-events-auto">
           <div className="font-display text-[11px] sm:text-xs tracking-[0.18em] text-[#b5a68c] text-stroke-dark tabular-nums">
             POZ. <span className="text-[#e6dac3]">{meta.level}</span>
@@ -73,11 +73,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Lower-center title lockup & primary CTA — scales compactly on short landscape phones */}
-      <div className="relative z-10 flex flex-col items-center px-3 sm:px-4 pb-2.5 sm:pb-4 mt-auto">
+      <div className="relative z-10 flex flex-col items-center px-3 sm:px-4 pb-2.5 sm:pb-4 [@media(max-height:480px)]:pb-1.5 mt-auto">
         {/* Bespoke inline SVG crest & gothic wordmark */}
         <svg
           viewBox="0 0 640 165"
-          className="w-full max-w-[395px] [@media(max-height:500px)]:max-w-[235px] h-auto mb-0.5 sm:mb-1 drop-shadow-[0_6px_18px_rgba(0,0,0,0.92)]"
+          className="w-full max-w-[395px] [@media(max-height:560px)]:max-w-[240px] [@media(max-height:470px)]:max-w-[180px] [@media(max-height:370px)]:max-w-[148px] h-auto mb-0.5 sm:mb-1 [@media(max-height:480px)]:mb-0.5 drop-shadow-[0_6px_18px_rgba(0,0,0,0.92)]"
           aria-label="Gwiazda Popiołu"
           role="img"
         >
@@ -141,7 +141,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </svg>
 
         {/* Compact class selection segmented buttons */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-1.5 sm:mb-2.5">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-1.5 sm:mb-2.5 [@media(max-height:480px)]:mb-1">
           {CLASS_ORDER.map((cid) => {
             const cls = CLASSES[cid];
             const active = selectedClass === cid;
@@ -150,21 +150,21 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 key={cid}
                 type="button"
                 onClick={() => onSelectClass(cid)}
-                className={`px-2.5 sm:px-3.5 py-1 sm:py-2 text-left cursor-pointer border transition-colors ${
+                className={`px-2.5 sm:px-3.5 py-1 sm:py-2 [@media(max-height:480px)]:py-1 text-left cursor-pointer border transition-colors ${
                   active
                     ? 'bg-[#2a151c]/95 border-[#e6dac3] text-[#f3ead8]'
                     : 'bg-[#0e0a12]/84 border-[#e6dac3]/25 text-[#b5a68c] hover:border-[#e6dac3]/55 hover:text-[#e6dac3]'
                 }`}
               >
                 <div className="font-display text-[11px] sm:text-xs tracking-[0.12em] whitespace-nowrap">{cls.name}</div>
-                <div className="text-[10px] sm:text-[11px] text-[#b5a68c] whitespace-nowrap mt-0.5 [@media(max-height:430px)]:hidden">{cls.passiveLabel}</div>
+                <div className="text-[10px] sm:text-[11px] text-[#b5a68c] whitespace-nowrap mt-0.5 [@media(max-height:470px)]:hidden">{cls.passiveLabel}</div>
               </button>
             );
           })}
         </div>
 
         {/* Compact Bell type & Difficulty tier row */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-2 sm:mb-3">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 mb-2 sm:mb-3 [@media(max-height:480px)]:mb-1.5">
           {BELL_ORDER.map((bid) => {
             const b = BELL_TYPES[bid];
             const locked = meta.level < b.unlockLevel;
@@ -217,13 +217,13 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           type="button"
           data-start="true"
           onClick={onStart}
-          className="pointer-events-auto gothic-btn-primary cursor-pointer font-display text-xs sm:text-sm font-semibold tracking-[0.24em] px-9 sm:px-12 py-2 sm:py-3 uppercase whitespace-nowrap"
+          className="pointer-events-auto gothic-btn-primary cursor-pointer font-display text-xs sm:text-sm font-semibold tracking-[0.24em] px-9 sm:px-12 py-2 sm:py-3 [@media(max-height:480px)]:py-1.5 uppercase whitespace-nowrap"
         >
           Nowy Run
         </button>
 
         {/* Flat borderless control hint line */}
-        <div className="mt-1.5 sm:mt-2.5 text-[10px] sm:text-[11px] tracking-[0.05em] text-[#b5a68c] text-stroke-dark text-center [@media(max-height:400px)]:hidden">
+        <div className="mt-1.5 sm:mt-2.5 text-[10px] sm:text-[11px] tracking-[0.05em] text-[#b5a68c] text-stroke-dark text-center [@media(max-height:470px)]:hidden">
           WASD Ruch · Spacja Skok · Shift Unik/Riposta · LPM Strzał · PPM Alt · ŚPM/F Specjal · Q Dzwon · E Ult · R Kapliczka · 1–7 / Rolka Broń
         </div>
       </div>

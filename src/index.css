@@ -18,14 +18,17 @@
   body,
   #root {
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
     background-color: #09060c;
     color: var(--bone);
     font-family: 'EB Garamond', Georgia, serif;
     -webkit-font-smoothing: antialiased;
+    -webkit-touch-callout: none;
   }
 }
 

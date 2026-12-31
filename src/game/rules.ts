@@ -1,4 +1,5 @@
 import {
+  ArenaPlatform,
   BellDef,
   BellType,
   BestiaryEntry,
@@ -7,6 +8,8 @@ import {
   DifficultyDef,
   DifficultyId,
   EnemyKind,
+  EnemyPrefixDef,
+  EnemyPrefixId,
   MetaProgress,
   MetaUpgradeDef,
   MetaUpgradeId,
@@ -15,6 +18,8 @@ import {
   PerkDef,
   ResonanceDef,
   ResolveState,
+  StageAnomalyDef,
+  StageAnomalyId,
   StageConfig,
   StatusEffects,
   UrnChoice,
@@ -124,10 +129,10 @@ export function buyMetaUpgrade(meta: MetaProgress, id: MetaUpgradeId): MetaProgr
 }
 
 export const TOTAL_STAGES = 5;
-export const ARENA_RADIUS = 24;
+export const ARENA_RADIUS = 36;
 export const EYE_BEAM_RADIUS = 4.5;
 export const MAX_NORMAL_ENEMIES = 48;
-export const MAX_ACTIVE_ATTACKERS = 4;
+export const MAX_ACTIVE_ATTACKERS = 5;
 
 export const PACTS: PactDef[] = [
   {
@@ -1253,3 +1258,262 @@ export function getEnemyImpactMaterial(kind: EnemyKind): {
   }
 }
 
+export function sampleArenaGroundHeight(x: number, z: number, platforms: ArenaPlatform[]): number {
+  let maxY = 0;
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (p.shape === 'circle') {
+      const r = p.radius ?? 0;
+      if ((x - p.x) * (x - p.x) + (z - p.z) * (z - p.z) <= r * r) {
+        if (p.topY > maxY) maxY = p.topY;
+      }
+      continue;
+    }
+    const hw = p.halfW ?? 0;
+    const hd = p.halfD ?? 0;
+    if (Math.abs(x - p.x) <= hw && Math.abs(z - p.z) <= hd) {
+      let y = p.topY;
+      if (p.rampAxis === 'x' && hw > 0) {
+        const t = Math.max(0, Math.min(1, (x - (p.x - hw)) / (2 * hw)));
+        const fromY = p.rampFromY ?? 0;
+        const toY = p.rampToY ?? p.topY;
+        y = fromY + (toY - fromY) * t;
+      } else if (p.rampAxis === 'z' && hd > 0) {
+        const t = Math.max(0, Math.min(1, (z - (p.z - hd)) / (2 * hd)));
+        const fromY = p.rampFromY ?? 0;
+        const toY = p.rampToY ?? p.topY;
+        y = fromY + (toY - fromY) * t;
+      }
+      if (y > maxY) maxY = y;
+    }
+  }
+  return maxY;
+}
+
+export const STAGE_ANOMALIES: StageAnomalyDef[] = [
+  {
+    id: 'none',
+    name: 'Spokojne Zaćmienie',
+    desc: 'Standardowe prawa katedry bez dodatkowej anomalii.',
+    enemySpeedMult: 1,
+    enemyHpMult: 1,
+    playerDmgMult: 1,
+    playerSpeedMult: 1,
+    critBonus: 0,
+    bellGainMult: 1,
+    prefixChanceBonus: 0,
+    accent: '#b5a68c',
+  },
+  {
+    id: 'krwawy_ksiezyc',
+    name: 'Krwawy Księżyc',
+    desc: '+22% szybkość wrogów · +28% twoich obrażeń',
+    enemySpeedMult: 1.22,
+    enemyHpMult: 1,
+    playerDmgMult: 1.28,
+    playerSpeedMult: 1.05,
+    critBonus: 0.04,
+    bellGainMult: 1,
+    prefixChanceBonus: 0.08,
+    accent: '#d93829',
+  },
+  {
+    id: 'burza_pustki',
+    name: 'Burza Pustki',
+    desc: '+18% szansy na krytyk · częstsze zdarzenia mapy',
+    enemySpeedMult: 1.08,
+    enemyHpMult: 1,
+    playerDmgMult: 1.08,
+    playerSpeedMult: 1.06,
+    critBonus: 0.18,
+    bellGainMult: 1.15,
+    prefixChanceBonus: 0.12,
+    accent: '#9c5ce6',
+  },
+  {
+    id: 'laska_popiolu',
+    name: 'Łaska Popiołu',
+    desc: '+30% ładowania Dzwonu · szybsze skrzynie i strefy',
+    enemySpeedMult: 1,
+    enemyHpMult: 1.08,
+    playerDmgMult: 1.1,
+    playerSpeedMult: 1.08,
+    critBonus: 0.06,
+    bellGainMult: 1.3,
+    prefixChanceBonus: 0.05,
+    accent: '#e07a38',
+  },
+  {
+    id: 'zelazny_legion',
+    name: 'Żelazny Legion',
+    desc: 'Wrogowie +24% PŻ · częste Elitarne Prefiksy',
+    enemySpeedMult: 0.96,
+    enemyHpMult: 1.24,
+    playerDmgMult: 1.15,
+    playerSpeedMult: 1,
+    critBonus: 0.05,
+    bellGainMult: 1.18,
+    prefixChanceBonus: 0.24,
+    accent: '#d9b882',
+  },
+  {
+    id: 'taniec_cieni',
+    name: 'Taniec Cieni',
+    desc: '+18% prędkość ruchu gracza · +16% szybkość hordy',
+    enemySpeedMult: 1.16,
+    enemyHpMult: 0.92,
+    playerDmgMult: 1.12,
+    playerSpeedMult: 1.18,
+    critBonus: 0.1,
+    bellGainMult: 1.08,
+    prefixChanceBonus: 0.1,
+    accent: '#5da8a3',
+  },
+];
+
+export const STAGE_ANOMALY_MAP: Record<StageAnomalyId, StageAnomalyDef> = {
+  none: STAGE_ANOMALIES[0],
+  krwawy_ksiezyc: STAGE_ANOMALIES[1],
+  burza_pustki: STAGE_ANOMALIES[2],
+  laska_popiolu: STAGE_ANOMALIES[3],
+  zelazny_legion: STAGE_ANOMALIES[4],
+  taniec_cieni: STAGE_ANOMALIES[5],
+};
+
+export function rollStageAnomaly(stage: number, rng: () => number = Math.random): StageAnomalyDef {
+  if (stage <= 1 && rng() < 0.35) {
+    return STAGE_ANOMALY_MAP.none;
+  }
+  const pool = STAGE_ANOMALIES.slice(1);
+  const idx = Math.min(pool.length - 1, Math.floor(rng() * pool.length));
+  return pool[idx];
+}
+
+export const ENEMY_PREFIXES: Record<EnemyPrefixId, EnemyPrefixDef> = {
+  none: {
+    id: 'none',
+    label: '',
+    speedMult: 1,
+    hpMult: 1,
+    dmgMult: 1,
+    cooldownMult: 1,
+    colorHex: 0xffffff,
+    accent: '#e6dac3',
+  },
+  szybkonogi: {
+    id: 'szybkonogi',
+    label: 'Szybkonogi',
+    speedMult: 1.42,
+    hpMult: 0.9,
+    dmgMult: 1.0,
+    cooldownMult: 0.88,
+    colorHex: 0x5da8a3,
+    accent: '#5da8a3',
+  },
+  pancerny: {
+    id: 'pancerny',
+    label: 'Pancerny',
+    speedMult: 0.86,
+    hpMult: 1.55,
+    dmgMult: 1.1,
+    cooldownMult: 1.05,
+    colorHex: 0xd9b882,
+    accent: '#d9b882',
+  },
+  wybuchowy: {
+    id: 'wybuchowy',
+    label: 'Wybuchowy',
+    speedMult: 1.1,
+    hpMult: 1.0,
+    dmgMult: 1.08,
+    cooldownMult: 0.95,
+    colorHex: 0xff7034,
+    accent: '#ff7034',
+  },
+  krwiozerczy: {
+    id: 'krwiozerczy',
+    label: 'Krwiożerczy',
+    speedMult: 1.18,
+    hpMult: 1.1,
+    dmgMult: 1.28,
+    cooldownMult: 0.72,
+    colorHex: 0xe03b2b,
+    accent: '#ff5938',
+  },
+  widmowy: {
+    id: 'widmowy',
+    label: 'Widmowy',
+    speedMult: 1.25,
+    hpMult: 0.95,
+    dmgMult: 1.08,
+    cooldownMult: 0.85,
+    colorHex: 0x9c5ce6,
+    accent: '#b77cff',
+  },
+};
+
+export function rollEnemyPrefix(
+  stage: number,
+  kind: EnemyKind,
+  chanceBonus = 0,
+  rng: () => number = Math.random,
+): EnemyPrefixDef {
+  if (kind === 'przeor' || kind === 'miniboss') return ENEMY_PREFIXES.none;
+  const chance = Math.min(0.55, 0.16 + (stage - 1) * 0.045 + chanceBonus);
+  if (rng() >= chance) return ENEMY_PREFIXES.none;
+  const keys: EnemyPrefixId[] = ['szybkonogi', 'pancerny', 'wybuchowy', 'krwiozerczy', 'widmowy'];
+  const idx = Math.min(keys.length - 1, Math.floor(rng() * keys.length));
+  return ENEMY_PREFIXES[keys[idx]];
+}
+
+export function pickWaveEnemyKind(stage: number, rng: () => number = Math.random): EnemyKind {
+  const roll = rng();
+  if (stage >= 4 && roll > 0.9) return 'herold';
+  if (stage >= 3 && roll > 0.84) return 'monolit';
+  if (stage >= 3 && roll > 0.77) return 'gigant';
+  if (stage >= 3 && roll > 0.7) return 'kat';
+  if (stage >= 3 && roll > 0.63) return 'straznik';
+  if (stage >= 2 && roll > 0.55) return 'ropucha';
+  if (stage >= 2 && roll > 0.48) return 'zjawa';
+  if (stage >= 2 && roll > 0.41) return 'stonoga';
+  if (stage >= 2 && roll > 0.34) return 'dzwonnik';
+  if (stage >= 2 && roll > 0.27) return 'upior';
+  if (stage >= 2 && roll > 0.2) return 'rzeznik';
+  if (roll > 0.14) return 'cherub';
+  if (roll > 0.09) return 'pijawka';
+  if (roll > 0.04) return 'akolita';
+  return 'kultysta';
+}
+
+export interface AtmosphericFogParams {
+  density: number;
+  fogRgb: [number, number, number];
+  mistOpacity: number;
+  shaftIntensity: number;
+  volumetricShadowContrast: number;
+}
+
+export function computeAtmosphericFogParams(lightRatio: number, madness: number): AtmosphericFogParams {
+  const clampedLight = Math.max(0, Math.min(1, lightRatio));
+  const clampedMadness = Math.max(0, Math.min(1, madness));
+
+  // Base chiaroscuro plum-obsidian fog thickens dramatically as light fades or sanity drops
+  const density = 0.011 + (1 - clampedLight) * 0.0085 + clampedMadness * 0.0135;
+
+  // Color shifts from warm plum-ember twilight (sanity 100%) to bruised abyssal violet-crimson (sanity 0%)
+  const r = 0.115 + clampedLight * 0.035 + clampedMadness * 0.105;
+  const g = 0.058 + clampedLight * 0.022 - clampedMadness * 0.036;
+  const b = 0.135 - clampedLight * 0.012 + clampedMadness * 0.145;
+
+  return {
+    density,
+    fogRgb: [
+      Math.max(0, Math.min(1, r)),
+      Math.max(0, Math.min(1, g)),
+      Math.max(0, Math.min(1, b)),
+    ],
+    mistOpacity: 0.16 + (1 - clampedLight) * 0.14 + clampedMadness * 0.34,
+    shaftIntensity: 0.85 + clampedLight * 0.35 + clampedMadness * 0.25,
+    volumetricShadowContrast: 0.42 + clampedMadness * 0.46,
+  };
+}

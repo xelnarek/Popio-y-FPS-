@@ -18,6 +18,12 @@ const QUALITY_OPTIONS: { id: QualityPreset; label: string }[] = [
   { id: 'wysoki', label: 'Wysoki' },
 ];
 
+const TOUCH_OPTIONS: { id: NonNullable<GameSettings['touchControls']>; label: string }[] = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'on', label: 'Włącz' },
+  { id: 'off', label: 'Wyłącz' },
+];
+
 export const PauseModal: React.FC<PauseModalProps> = ({
   settings,
   onUpdateSettings,
@@ -26,8 +32,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onOpenBestiary,
   onTitle,
 }) => (
-  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/76 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[440px] p-6 sm:p-7 text-center max-h-[92vh] overflow-y-auto">
+  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/76 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[440px] p-5 sm:p-7 text-center max-h-[92dvh] overflow-y-auto">
       <h2 className="font-display text-2xl tracking-[0.22em] text-[#e6dac3]">PAUZA</h2>
       <p className="text-xs text-[#b5a68c] mt-1 mb-5">Cisza przed kolejnym uderzeniem Dzwonu.</p>
 
@@ -94,8 +100,33 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </div>
 
         <div>
+          <div className="font-display text-[10px] tracking-[0.2em] text-[#b5a68c] uppercase mb-1.5">
+            Sterowanie dotykowe (Telefon / Tablet)
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {TOUCH_OPTIONS.map((opt) => {
+              const active = (settings.touchControls ?? 'auto') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ touchControls: opt.id })}
+                  className={`font-display text-[10.5px] tracking-[0.14em] py-1.5 border uppercase cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#2a1728] border-[#5da8a3] text-[#f3ead8]'
+                      : 'bg-[#0e0a12] border-[#e6dac3]/20 text-[#9b8e78] hover:border-[#e6dac3]/45'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
           <div className="flex justify-between font-display text-[10px] tracking-[0.16em] text-[#b5a68c] uppercase mb-1">
-            <span>Czułość myszy</span>
+            <span>Czułość obrotu (Mysz / Dotyk)</span>
             <span className="text-[#e6dac3] tabular-nums">{settings.mouseSensitivity.toFixed(2)}×</span>
           </div>
           <input
@@ -254,8 +285,8 @@ export const PerkSelectModal: React.FC<PerkSelectModalProps> = ({
   onPick,
   onReroll,
 }) => (
-  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/78 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[780px] p-6 sm:p-7">
+  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/78 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[780px] p-5 sm:p-7 max-h-[92dvh] overflow-y-auto">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <div className="font-display text-xs tracking-[0.22em] text-[#e07a38]">
@@ -359,8 +390,8 @@ interface UrnChoiceModalProps {
 }
 
 export const UrnChoiceModal: React.FC<UrnChoiceModalProps> = ({ onPickUrn }) => (
-  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/82 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[780px] p-6 sm:p-7">
+  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/82 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[780px] p-5 sm:p-7 max-h-[92dvh] overflow-y-auto">
       <div className="text-center mb-6">
         <div className="font-display text-xs tracking-[0.26em] text-[#e07a38]">
           RZEŹNIK-INKWIZYTOR POKONANY
@@ -404,8 +435,8 @@ interface PerksInspectModalProps {
 }
 
 export const PerksInspectModal: React.FC<PerksInspectModalProps> = ({ perks, resonances, onClose }) => (
-  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/72 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[540px] p-6">
+  <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/72 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[540px] p-5 sm:p-6 max-h-[92dvh] overflow-y-auto">
       <div className="flex items-center justify-between mb-4">
         <h2 className="font-display text-lg tracking-[0.18em] text-[#e6dac3]">
           PERKI / RELIKTY ({perks.length})
@@ -469,8 +500,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({ summary, onRetry, 
   const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/82 p-4">
-      <div className="anim-modal-enter gothic-panel w-full max-w-[480px] p-7 text-center">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060409]/82 p-3 sm:p-4">
+      <div className="anim-modal-enter gothic-panel w-full max-w-[480px] p-5 sm:p-7 text-center max-h-[92dvh] overflow-y-auto">
         <div
           className="font-display text-xs tracking-[0.26em] uppercase"
           style={{ color: summary.victory ? '#e07a38' : '#c83228' }}
@@ -536,8 +567,8 @@ interface AshAltarModalProps {
 }
 
 export const AshAltarModal: React.FC<AshAltarModalProps> = ({ meta, onBuy, onClose }) => (
-  <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060409]/84 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[660px] p-6 sm:p-7">
+  <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060409]/84 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[660px] p-5 sm:p-7 max-h-[92dvh] overflow-y-auto">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-3 border-b border-[#e6dac3]/20">
         <div>
           <div className="font-display text-[11px] tracking-[0.22em] text-[#e07a38]">
@@ -622,8 +653,8 @@ interface BestiaryModalProps {
 }
 
 export const BestiaryModal: React.FC<BestiaryModalProps> = ({ onClose }) => (
-  <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060409]/84 p-4">
-    <div className="anim-modal-enter gothic-panel w-full max-w-[880px] p-6 sm:p-7 flex flex-col max-h-[88vh]">
+  <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#060409]/84 p-3 sm:p-4">
+    <div className="anim-modal-enter gothic-panel w-full max-w-[880px] p-5 sm:p-7 flex flex-col max-h-[90dvh]">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-[#e6dac3]/20 shrink-0">
         <div>
           <div className="font-display text-[11px] tracking-[0.22em] text-[#e07a38]">
