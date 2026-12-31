@@ -1,0 +1,6 @@
+{
+  "name": "Gwiazda Popiołu",
+  "description": "Gotycki FPS roguelike w klimacie mrocznej katedry nad pustką — walcz pod czarnym słońcem i żywym Okiem, zarządzaj światłem i poczytalnością, bij w Dzwon i buduj synergie reliktów.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
